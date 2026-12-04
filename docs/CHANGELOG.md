@@ -1,5 +1,12 @@
 # Cambios efectuados
 
+## 2.2.0 — 2026-12-04
+
+- Tabla única de actividad, con estados de entrega por destino y resaltado de cuentas con bloqueo o alerta.
+- Segmentos horizontales, totales del periodo, información junto al puntero y selección por arrastre en la gráfica.
+- Rechazos con motivo, remitente, destinatario y asunto si está disponible.
+- Tabla de bloqueos y alertas actuales, con detalle de mensajes retenidos y operaciones para administradores autorizados. Cada operación requiere confirmación.
+
 ## 2.1.1 — 2026-11-27
 
 - Margen persistente de 240 segundos para un fichero de cola que `postcat` no encuentra al analizar un mensaje aceptado. Los avisos relacionados solo afectan al estado si siguen vigentes al terminar el margen.

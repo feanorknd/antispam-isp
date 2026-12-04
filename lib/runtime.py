@@ -412,15 +412,18 @@ class StatusHTTPServer(http.server.ThreadingHTTPServer):
         return connection, address
 
 
-def start_status_http(config, directory):
+def start_status_http(config, directory, command=None):
     class Handler(http.server.BaseHTTPRequestHandler):
+        def dashboard(self):
+            if getattr(config, "v", config).get("analytics_enabled", False):
+                from dashboard import serve
+                if serve(self, directory, command):
+                    return
+            self.send_error(404)
+
         def do_GET(self):
             if self.path != "/":
-                if getattr(config, "v", config).get("analytics_enabled", False):
-                    from dashboard import serve
-                    if serve(self, directory):
-                        return
-                self.send_error(404)
+                self.dashboard()
                 return
             body = json.dumps(http_status(directory, config["stale_after"]), ensure_ascii=False, allow_nan=False).encode("utf-8")
             self.send_response(200)
@@ -429,6 +432,9 @@ def start_status_http(config, directory):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def do_POST(self):
+            self.dashboard()
 
         def log_message(self, format, *args):
             pass
@@ -478,7 +484,9 @@ def daemon_loop(config, base, config_path, write_atomic, max_cycles=None, spawn=
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise ValueError("Ya hay otro demonio para este estado")
-            http_server, http_thread = start_status_http(config, directory)
+            command = ["/bin/bash", str(base / "outbound-spam.sh"), "--config", config_path,
+                       "--state-dir", str(directory)]
+            http_server, http_thread = start_status_http(config, directory, command)
             audit("http_iniciado", host=config["status_http_host"], puerto=config["status_http_port"])
             cycles = 0
             audit("servicio_iniciado", mode="servicio", intervalo=config["run_interval"], estado=str(directory))

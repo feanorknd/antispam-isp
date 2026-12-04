@@ -80,12 +80,36 @@ Abrir `https://su-dominio/spam-status/` en el navegador. Directamente en el serv
 - Periodos rápidos hasta 60 días y rango personalizado, con agrupación por minutos, horas o días. Máximo 1.500 tramos por consulta.
 - Filtros comunes por origen SMTP/sendmail, destino local/remoto/sin clasificar y condición de cuenta ignorada.
 - Buscador de todos los usuarios registrados, con paginación y selección múltiple de hasta 200 identidades por consulta. El catálogo no depende del intervalo elegido. Se muestran email, nombre UNIX y dominios disponibles; la identidad local interna sigue siendo `local:UID`.
-- Gráfica de destinatarios o mensajes aceptados y entregas notificadas. Rechazos en rojo, retenciones en naranja y marcas de bloqueo/desbloqueo. Un clic en un tramo abre ese periodo.
-- Dos tablas por usuario, para destinos remotos y locales, y una sección de destinos sin clasificar. Mensajes, destinatarios, entregados, diferidos, fallidos y pendientes. Todas las cabeceras y valores, incluidos números y cronología, se alinean a la izquierda. Las páginas contienen hasta 100 filas entre las categorías; los totales y la gráfica cubren todo el resultado.
-- Cronología de los últimos 100 eventos relevantes del periodo. Los bloqueos representan la suspensión registrada por el monitor; los problemas de publicación siguen reflejándose en el estado operativo.
+- Gráfica de destinatarios o mensajes aceptados y entregas notificadas. Rechazos en rojo, retenciones en naranja, marcas de bloqueo en rojo y de desbloqueo en verde.
+- Desde 2.2.0, la gráfica muestra segmentos horizontales por tramo. El recuadro flotante muestra el tramo bajo el puntero; al salir se restauran los totales del periodo. Arrastrar y soltar selecciona un nuevo intervalo.
+- Una tabla por usuario y origen, con grupos de columnas para destinos remotos, locales y sin clasificar cuando los haya. Cada página contiene hasta 100 cuentas con todos sus destinos. La cifra de retenidos y el resaltado de cuentas bloqueadas o con alerta corresponden al estado actual.
+- Cronología de los últimos 100 eventos relevantes del periodo. Los rechazos incluyen motivo, remitente, destinatario y asunto si sigue disponible en el estado operativo para ese mensaje.
+- La última sección, «Bloqueos y alertas», muestra el estado actual y el detalle del correo retenido, independientemente de los filtros de estadísticas.
 - Refresco cada 60 segundos mientras la pestaña esté visible, sin refresco periódico para rangos históricos fijos. Los cambios de filtros cancelan las consultas anteriores. No hay recursos CDN, cuentas cloud ni dependencias pip/npm en el servidor.
 
 Los estados de las tablas corresponden a los mensajes **aceptados en el intervalo** y su último estado conocido; la gráfica de entregas se sitúa en el instante de la entrega observada. Un mensaje mixto cuenta una vez en cada categoría de destino y una sola vez en el total global de mensajes. Los reintentos no añaden destinatarios ni entregas correctas duplicadas.
+
+### Autorizar acciones web desde Nginx (2.2.0+)
+
+La sección «Bloqueos y alertas» es de consulta con la configuración habitual. Para habilitar su menú de administración, mantenga el backend en `127.0.0.1`, use HTTPS y la autenticación del proxy, y guarde un valor aleatorio de 64 caracteres hexadecimales en `dashboard-admin.token` dentro del `state_dir` del servicio. El fichero debe pertenecer al usuario del servicio y tener modo `0600`. Por ejemplo, como root y con el directorio de estado correcto: `umask 077; openssl rand -hex 32 > /var/lib/outbound-spam/dashboard-admin.token`.
+
+En un fichero de configuración privado de Nginx (modo `0600` y propietario root), dentro del contexto `http`, autorice por nombre de usuario autenticado:
+
+```nginx
+map $remote_user $outbound_spam_admin_token {
+    default "";
+    operador "VALOR_DEL_FICHERO_DASHBOARD_ADMIN_TOKEN";
+}
+```
+
+En `location ^~ /spam-status/` añada estas directivas. Sobrescriben ambas cabeceras en el proxy; su valor jamás se toma del cliente.
+
+```nginx
+proxy_set_header X-Outbound-Spam-Admin $outbound_spam_admin_token;
+proxy_set_header X-Outbound-Spam-Operator $remote_user;
+```
+
+Valide y recargue Nginx. Compruebe que con una cuenta autorizada aparecen las acciones y que para una cuenta de consulta no aparecen. El menú pide confirmación en todas las operaciones; el servidor comprueba de nuevo el estado de la cuenta bajo el mismo bloqueo que usa el CLI y registra operador, cuenta, acción y resultado en el log operativo. Retirar el fichero o la asignación del usuario deshabilita su acceso.
 
 Local/remoto sigue la clasificación del monitor y los transportes efectivos de Postfix, incluyendo la distinción de filtros loopback. Usar un relay no cambia por sí solo la categoría. Alias, transportes propios y reinyecciones conservan las limitaciones documentadas en [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -103,7 +127,7 @@ Las horas se muestran en la zona del navegador. Los tramos se alinean en UTC; lo
 
 El servicio supervisa un proceso hijo estadístico de prioridad reducida (`runtime.py --analytics-worker` en 2.0), con reintentos de arranque espaciados. No depende de visitas a la web y se detiene con la unidad. La pasada del monitor marca IDs modificados dentro de la transacción de lectura del log; un trabajador copia los cambios mediante SQL nativo y actualiza los agregados. Solo el tráfico omitido por el monitor se interpreta adicionalmente. La confirmación del histórico precede a la retirada de pendientes y comprueba su revisión, para no borrar una modificación posterior.
 
-El trabajador procesa lotes acotados, espera en reposo y usa una caché SQLite pequeña. Las peticiones web consultan el histórico en solo lectura: máximo dos consultas simultáneas, presupuesto SQL de dos segundos y respuestas paginadas. Las gráficas se dibujan con JavaScript/SVG en el navegador.
+El trabajador procesa lotes acotados, espera en reposo y usa una caché SQLite pequeña. Las consultas web consultan SQLite en solo lectura: máximo dos simultáneas, presupuesto SQL de dos segundos por conexión y paginación del histórico de actividad. Las gráficas se dibujan con JavaScript/SVG en el navegador.
 
 El presupuesto de aceptación es **hasta un 20 % de CPU adicional sobre carga representativa**, incluyendo el trabajador y consultas. El rendimiento depende del volumen y de la proporción de cuentas que antes se descartaban. La prueba sintética no sustituye una medición en el servidor de pruebas. La memoria del proceso separado es acotada, pero tiene un coste fijo adicional de intérprete; no se afirma un porcentaje constante de RSS para cualquier servidor.
 

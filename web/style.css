@@ -4,3 +4,25 @@
 @media(prefers-color-scheme:dark){:root{--bg:#111a29;--panel:#182438;--text:#e3ebf6;--muted:#a8b8ce;--border:#2d3d56;--blue:#7aa8ff;--green:#58c8a6;--red:#ff7a89;--orange:#efb750;--gray:#9ba7b8}}
 /* Alineación común para cabeceras, valores y columnas numéricas de todas las tablas. */
 table th,table td,table td.number{text-align:left}
+
+.delivery-counts{display:inline-block;background:#27344a;color:#fff;border-radius:4px;padding:2px 6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.delivery-counts .sent{color:#a1ecc3}
+.delivery-counts .deferred{color:#ffe66e}
+.delivery-counts .bounced{color:#ff9da8}
+.delivery-counts .pending{color:#ffc18b}
+button.account-problem{background:color-mix(in srgb,var(--red) 15%,var(--panel));border-color:color-mix(in srgb,var(--red) 45%,var(--border))}
+.held-count{font-weight:700}
+#activity th[scope="colgroup"]{border-left:1px solid var(--border)}
+#chart .marker.unblocked{fill:var(--green)}
+#chart .marker.blocked{fill:var(--red)}
+#chart-detail{font-size:15px;font-weight:700;color:var(--text);min-height:23px}
+.chart-overlay{cursor:crosshair;touch-action:pan-y}
+.chart-selection{fill:#ff972f;fill-opacity:.28;pointer-events:none}
+.chart-tooltip{position:fixed;z-index:5;pointer-events:none;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:8px;box-shadow:0 4px 16px #0003;padding:8px 12px;font-size:13px;font-variant-numeric:tabular-nums}
+.chart-tooltip:not([hidden]){display:grid;gap:2px}
+.action-menu{display:inline-block;margin:0 0 0 8px;vertical-align:top}
+.action-list{display:grid;gap:4px;margin-top:4px}
+.action-list button{text-align:left}
+#actions-help dt{font-weight:700;margin-top:8px}
+#actions-help dd{margin-left:0;color:var(--muted)}
+#problems caption{text-align:left;font-weight:700;padding:5px 12px}

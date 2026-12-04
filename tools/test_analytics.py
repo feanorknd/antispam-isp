@@ -10,9 +10,11 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
@@ -223,6 +225,76 @@ class AnalyticsTests(unittest.TestCase):
         for params in ({"from": ["nan"]}, {"bucket": ["invalid"]}, {"from": [str(self.now - 30 * 86400)], "bucket": ["minute"]}, {"user": [str(i) for i in range(201)]}):
             with self.assertRaises(ValueError):
                 dashboard.Filters(params)
+
+    def test_activity_paginates_accounts_with_all_their_destinations(self):
+        for i in range(101):
+            account = "account%03d@example.test" % i
+            self.history.user(account, self.now)
+            for dest in ("remote", "local"):
+                self.history.db.execute("INSERT INTO buckets VALUES (?,?,?,?,?,?,?,?)",
+                                        (self.now, account, dest, 1, 1, 1, 0, 0))
+        first, second = self.overview(), self.overview(offset=100)
+        self.assertTrue(first["has_more"])
+        self.assertEqual(len(first["table"]), 100)
+        self.assertEqual(len(second["table"]), 1)
+        self.assertFalse(second["has_more"])
+        for row in first["table"] + second["table"]:
+            self.assertEqual(set(row["destinations"]), {"remote", "local"})
+
+    def test_rejection_enrichment_uses_original_queue_generation(self):
+        account = "user@local.test"
+        detail = "milter-reject: END-OF-MESSAGE from unknown[192.0.2.1]: 5.7.1 Spam message rejected; from=<s@test> to=<r@test>"
+        self.ingest(message(self.now)[:1] + [
+            line(self.now + 1, "cleanup", "ABC123", "info: header Subject: December updates from host[192.0.2.1]; from=<s@test>"),
+            line(self.now + 2, "cleanup", "ABC123", detail),
+        ] + message(self.now + 3)[:1] + [
+            line(self.now + 4, "cleanup", "ABC123", "info: header Subject: Different message from host[192.0.2.1]; from=<s@test>"),
+        ])
+        result = dashboard.query(self.root, "overview", {})
+        event = next(e for e in result["events"] if e["kind"] == "rejected")
+        self.assertEqual(event["rejection"], {"reason": "SPAM REJECTED", "sender": "s@test",
+                                             "recipient": "r@test", "subject": "December updates"})
+        with self.store.db:
+            self.store.db.execute("DELETE FROM rejections")
+        result = dashboard.query(self.root, "overview", {})
+        self.assertIsNone(next(e for e in result["events"] if e["kind"] == "rejected")["rejection"]["subject"])
+
+    def test_admin_requires_proxy_identity_and_confirmation_and_revalidates(self):
+        account, token = "user@local.test", "a" * 64
+        self.ingest(message(self.now))
+        m.admin_incident(self.store, self.config, account, self.now)
+        m.atomic_write(self.root / "dashboard-admin.token", token + "\n")
+        server, thread = runtime.start_status_http(dict(self.config.v, status_http_port=0), self.root,
+                                                   ["test-command"])
+        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join()))
+        url = "http://127.0.0.1:%d/dashboard/api/" % server.server_port
+        proxy = {"X-Outbound-Spam-Admin": token, "X-Outbound-Spam-Operator": "admin"}
+        with urlopen(url + "overview") as response:
+            self.assertEqual(json.load(response)["problems"][0]["actions"], [])
+        with urlopen(Request(url + "overview", headers=proxy)) as response:
+            row = json.load(response)["problems"][0]
+            self.assertIn("ack", row["actions"])
+        payload = json.dumps({"account": account, "action": "ack", "revision": row["revision"]}).encode()
+        confirmed = {"X-Outbound-Spam-Confirm": "yes"}
+        def action(headers):
+            return urlopen(Request(url + "action", data=payload, headers={"Content-Type": "application/json", **headers}))
+        with patch.object(dashboard.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="hecho")) as run:
+            with patch.dict(os.environ, {"OUTBOUND_SPAM_LOG": str(self.root / "audit.log")}):
+                for headers, status in ((confirmed, 403), (proxy, 400)):
+                    with self.assertRaises(HTTPError) as error:
+                        action(headers)
+                    self.assertEqual(error.exception.code, status)
+                run.assert_not_called()
+                with action({**proxy, **confirmed}) as response:
+                    self.assertEqual(json.load(response)["message"], "hecho")
+                self.assertEqual(run.call_args.args[0], ["test-command", "--ack=" + account,
+                                                        "--dashboard-state=" + row["revision"]])
+        args = SimpleNamespace(ack=account, list_held=None, release_held=None, delete_held=None, unblock=None,
+                               dashboard_state=row["revision"])
+        with self.store.db:
+            self.store.db.execute("UPDATE incidents SET acked=?", (self.now,))
+        with self.assertRaisesRegex(m.MonitorError, "estado de la cuenta cambió"):
+            m.manage(self.store, self.config, None, args, self.now)
 
     def test_http_resources_api_and_existing_root(self):
         self.ingest(message(self.now))

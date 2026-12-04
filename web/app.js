@@ -4,8 +4,19 @@ const $ = id => document.getElementById(id);
 const number = v => new Intl.NumberFormat("es").format(v || 0);
 const date = v => new Date(v * 1000).toLocaleString("es", {dateStyle: "short", timeStyle: "short"});
 const chosen = new Map();
-let overviewAbort, usersAbort, searchTimer, data, offset = 0, userOffset = 0;
+let overviewAbort, usersAbort, chartEvents, searchTimer, data, offset = 0, userOffset = 0;
 const kinds = {blocked: "Bloqueo de cuenta", unblocked: "Desbloqueo", held: "Retención", hold_ended: "Fin de retención", rejected: "Rechazo"};
+const actions = {
+  "block-user": ["Bloquear cuenta", "Impide nuevos envíos externos por SMTP autenticado. Para una cuenta local, suspende nuevos envíos por sendmail/postdrop, también los locales."],
+  "unblock": ["Desbloquear cuenta", "Retira el bloqueo. Mantiene la alerta y los mensajes retenidos."],
+  "ack": ["Cerrar alerta", "Da la alerta por revisada y evita volver a abrirla por las mismas evidencias. Mantiene el bloqueo y las retenciones."],
+  "release-held": ["Liberar retenidos", "Devuelve a la cola los mensajes retenidos de la cuenta y desactiva nuevas retenciones para este incidente. Mantiene el bloqueo y la alerta. La liberación no confirma la entrega."],
+  "resolve-user": ["Resolver como falso positivo", "Cancela las acciones pendientes del incidente, libera las retenciones, cierra la alerta y retira el bloqueo."],
+  "delete-held": ["Eliminar retenidos", "Borra de forma irreversible los mensajes verificados en HOLD de esta cuenta y desactiva nuevas retenciones para este incidente. Mantiene el bloqueo y la alerta."],
+  "purge-user-queue": ["Purgar salida externa", "Borra de forma irreversible el correo externo pendiente verificado de la cuenta en las colas activa, diferida y HOLD. Conserva los mensajes con destinatarios locales pendientes. No cambia el bloqueo ni la alerta."],
+};
+let actionPending = false;
+const openHeld = new Set();
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -42,15 +53,17 @@ function error(message) { $("error").textContent = message; $("error").hidden = 
 async function load(reset = false) {
   if (reset) offset = 0;
   if (overviewAbort) overviewAbort.abort();
-  overviewAbort = new AbortController();
+  const controller = new AbortController();
+  overviewAbort = controller;
   $("refresh").disabled = true;
   try {
-    const result = await request("overview", params(), overviewAbort.signal);
+    const result = await request("overview", params(), controller.signal);
+    if (controller.signal.aborted) return;
     data = result;
     error(""); render(result);
   } catch (e) {
     if (e.name !== "AbortError") { error(e.message); $("notice").textContent = "No se ha actualizado el panel. Las cifras anteriores, si existen, conservan sus filtros anteriores."; }
-  } finally { if (!overviewAbort.signal.aborted) $("refresh").disabled = false; }
+  } finally { if (overviewAbort === controller) $("refresh").disabled = false; }
 }
 function selections() {
   $("selected-count").textContent = chosen.size ? "· " + chosen.size + " seleccionado(s)" : "· Todos";
@@ -98,25 +111,58 @@ function render(result) {
   $("cards").replaceChildren();
   for (const [title, amount] of cards) { const card = node("div", undefined, "card"); card.append(node("span", title), node("strong", number(amount))); $("cards").append(card); }
   chart(result);
-  for (const destination of ["remote", "local", "unknown"]) table($(destination + "-table"), result.table.filter(r => r.destination === destination));
+  table(result.table);
   eventTable(result.events);
+  problemTable(result.problems);
   $("previous").disabled = result.offset === 0;
   $("next").disabled = !result.has_more;
 }
-function table(container, rows) {
+function table(rows) {
+  const container = $("activity");
   container.replaceChildren();
   if (!rows.length) { container.append(node("p", "Sin actividad en esta página para los filtros seleccionados.", "empty")); return; }
-  const table = node("table"), header = node("tr");
-  for (const label of ["Usuario", "Origen", "Mensajes", "Destinatarios", "Entregados", "Diferidos", "Fallidos", "Pendientes", "Última aceptación"]) header.append(node("th", label));
-  const thead = node("thead"); thead.append(header); table.append(thead);
+  const groups = [["remote", "Destinos remotos"], ["local", "Destinos locales"]];
+  if ($("destination").value === "unknown" || rows.some(row => row.destinations?.unknown)) groups.push(["unknown", "Sin clasificar"]);
+  const table = node("table"), header = node("tr"), subhead = node("tr");
+  function heading(text, scope, rows, columns) {
+    const th = node("th", text); th.scope = scope; th.rowSpan = rows; th.colSpan = columns;
+    return th;
+  }
+  for (const label of ["Usuario", "Origen"]) header.append(heading(label, "col", 2, 1));
+  const identityColumns = node("colgroup"); identityColumns.span = 2;
+  table.append(identityColumns, ...groups.map(() => {
+    const group = node("colgroup"); group.span = 3; return group;
+  }), node("colgroup"));
+  for (const [, title] of groups) {
+    header.append(heading(title, "colgroup", 1, 3));
+    for (const label of ["Mensajes", "Destinatarios", "Estados"]) subhead.append(heading(label, "col", 1, 1));
+  }
+  header.append(heading("Retenidos ahora", "col", 2, 1));
+  const thead = node("thead"); thead.append(header, subhead); table.append(thead);
   const body = node("tbody");
   for (const row of rows) {
     const tr = node("tr"), cell = node("td"), button = node("button", row.label); button.type = "button";
     button.addEventListener("click", () => { chosen.clear(); chosen.set(row.account, row.label); selections(); syncOptions(); load(true); });
     cell.append(button); if (row.ignored) cell.append(node("span", "ignorada", "badge"));
+    if (row.blocked || row.alert) {
+      button.classList.add("account-problem");
+      button.title = [row.blocked && "Bloqueada", row.alert && "Alerta abierta"].filter(Boolean).join(" · ");
+      button.setAttribute("aria-label", row.label + " · " + button.title);
+    }
     tr.append(cell, node("td", row.origin === "smtp" ? "SMTP" : "sendmail"));
-    for (const n of [row.messages, row.recipients, row.sent, row.deferred, row.bounced, Math.max(0, row.recipients - row.sent - row.deferred - row.bounced)]) tr.append(node("td", number(n), "number"));
-    tr.append(node("td", date(row.last_seen))); body.append(tr);
+    for (const [key] of groups) {
+      const {messages = 0, recipients = 0, sent = 0, deferred = 0, bounced = 0} = row.destinations?.[key] || {};
+      const pending = Math.max(0, recipients - sent - deferred - bounced);
+      const values = node("span", undefined, "delivery-counts");
+      for (const [i, [name, value]] of Object.entries({sent, deferred, bounced, pending}).entries()) {
+        if (i) values.append(" | ");
+        values.append(node("span", number(value), name));
+      }
+      const states = node("td", undefined, "number"); states.append(values);
+      tr.append(node("td", number(messages), "number"), node("td", number(recipients), "number"), states);
+    }
+    tr.append(node("td", number(row.held), row.held ? "number rejected held-count" : "number"));
+    body.append(tr);
   }
   table.append(body); container.append(table);
 }
@@ -127,9 +173,111 @@ function eventTable(rows) {
   for (const label of ["Fecha", "Usuario", "Evento", "ID de cola", "Detalle"]) head.append(node("th", label));
   const thead = node("thead"); thead.append(head); table.append(thead); const body = node("tbody");
   for (const row of rows) {
-    const tr = node("tr"); tr.append(node("td", date(row.at)), node("td", row.label), node("td", kinds[row.kind] || row.kind, row.kind === "rejected" ? "rejected" : "held"), node("td", row.qid || "—"), node("td", row.detail || "—", "detail")); body.append(tr);
+    const tr = node("tr"), detail = node("td", undefined, "detail");
+    if (row.rejection) {
+      const {reason, sender, recipient, subject} = row.rejection;
+      for (const [label, value] of [["Motivo", reason], ["Remitente", mailAddress(sender)],
+        ["Destinatario", mailAddress(recipient)], ["Asunto", subject ?? "<not logged>"]]) {
+        const field = node("div"); field.append(node("strong", label + ": "), value || "—"); detail.append(field);
+      }
+      detail.title = row.detail;
+    } else detail.textContent = row.detail || "—";
+    tr.append(node("td", date(row.at)), node("td", row.label), node("td", kinds[row.kind] || row.kind, row.kind === "rejected" ? "rejected" : "held"), node("td", row.qid || "—"), detail);
+    body.append(tr);
   }
   table.append(body); $("events").append(table);
+}
+function mailAddress(value) { return value === "" ? "<>" : value || "—"; }
+
+function problemTable(rows) {
+  const container = $("problems");
+  container.replaceChildren();
+  if (!rows?.length) {
+    container.append(node("p", rows ? "No hay alertas abiertas, bloqueos ni mensajes retenidos." : "Estado operativo no disponible.", "empty"));
+    return;
+  }
+  const table = node("table"), headings = ["Cuenta", "Origen", "Estado", "Motivo", "Apertura", "Retenidos ahora", "Acciones"];
+  const head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const title of headings) { const th = node("th", title); th.scope = "col"; head.append(th); }
+  for (const row of rows) {
+    const tr = body.insertRow(), incident = row.incident;
+    const state = [row.blocked && "Bloqueada", incident && "Alerta abierta", row.held && "Correo retenido"].filter(Boolean);
+    let reason = "—";
+    if (incident?.reason === "external_rejections") {
+      reason = `Rechazos externos: ${number(incident.peak)} (umbral ${number(incident.base_maximum / 2)} en ${number(incident.period)} s)`;
+    } else if (incident?.reason === "manual") reason = "Bloqueo manual";
+    else if (incident) reason = `Destinatarios externos: ${number(incident.peak)} / ${number(incident.maximum)} en ${number(incident.period)} s`;
+    tr.append(node("td", row.label), node("td", row.origin === "smtp" ? "SMTP" : "sendmail"),
+      node("td", state.join(" · "), "rejected"), node("td", reason), node("td", incident ? date(incident.opened) : "—"));
+    const heldCell = node("td", number(row.held), row.held ? "rejected held-count" : "");
+    const controls = node("td");
+    tr.append(heldCell, controls);
+    if (row.held) {
+      const detailsRow = body.insertRow(), details = detailsRow.insertCell();
+      details.colSpan = headings.length; detailsRow.hidden = true;
+      const button = node("button", "Ver retenidos"); button.type = "button"; button.setAttribute("aria-expanded", "false");
+      button.addEventListener("click", () => showHeld(row, detailsRow, details, button, detailsRow.hidden));
+      controls.append(button);
+      if (openHeld.has(row.account)) showHeld(row, detailsRow, details, button, true);
+    } else openHeld.delete(row.account);
+    if (row.actions.length) {
+      const menu = node("details", undefined, "action-menu"), list = node("div", undefined, "action-list");
+      menu.append(node("summary", "Acciones"), list);
+      for (const action of Object.keys(actions).filter(key => row.actions.includes(key))) {
+        const button = node("button", actions[action][0]); button.type = "button"; button.disabled = actionPending;
+        if (["delete-held", "purge-user-queue"].includes(action)) button.classList.add("rejected");
+        button.addEventListener("click", () => { menu.open = false; performAction(row, action); });
+        list.append(button);
+      }
+      controls.append(menu);
+    } else if (!row.held) controls.textContent = "—";
+  }
+  container.append(table);
+}
+
+async function showHeld(row, detailsRow, cell, button, expanded) {
+  detailsRow.hidden = !expanded;
+  button.textContent = expanded ? "Ocultar retenidos" : "Ver retenidos";
+  button.setAttribute("aria-expanded", String(expanded));
+  if (!expanded) { openHeld.delete(row.account); return; }
+  openHeld.add(row.account);
+  cell.textContent = "Consultando mensajes retenidos…";
+  try {
+    const {held} = await request("held", new URLSearchParams({account: row.account}));
+    if (!held.length) { cell.textContent = "Ya no hay mensajes retenidos para esta cuenta."; return; }
+    const table = node("table"), head = table.createTHead().insertRow(), body = table.createTBody();
+    table.append(node("caption", "Mensajes retenidos de " + row.label));
+    for (const label of ["Retenido desde", "ID de cola", "Remitente", "Destinatarios", "Asunto"]) {
+      const th = node("th", label); th.scope = "col"; head.append(th);
+    }
+    for (const msg of held) body.insertRow().append(node("td", date(msg.at)), node("td", msg.qid),
+      node("td", mailAddress(msg.sender)), node("td", msg.recipients.join(", ") || "—", "detail"),
+      node("td", msg.subject ?? "<not logged>", "detail"));
+    cell.replaceChildren(table);
+  } catch (e) { cell.textContent = e.message; }
+}
+
+async function performAction(row, action) {
+  const [label, effect] = actions[action];
+  if (actionPending || !window.confirm(`${label} · ${row.account}\n\n${effect}\n\n¿Confirmas la acción?`)) return;
+  actionPending = true;
+  for (const button of $("problems").querySelectorAll(".action-list button")) button.disabled = true;
+  const notice = $("action-result");
+  notice.hidden = false; notice.className = ""; notice.textContent = `Ejecutando «${label}» para ${row.account}…`;
+  try {
+    const response = await fetch("api/action", {method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json", "X-Outbound-Spam-Confirm": "yes"},
+      body: JSON.stringify({account: row.account, action, revision: row.revision})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "No se pudo completar la acción");
+    notice.textContent = row.account + " · " + result.message;
+  } catch (e) {
+    notice.className = "error"; notice.textContent = `${row.account} · ${e.message}`;
+  } finally {
+    actionPending = false;
+    if (data) problemTable(data.problems);
+    await load();
+  }
 }
 function svg(tag, attrs, text) {
   const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -138,7 +286,11 @@ function svg(tag, attrs, text) {
   return element;
 }
 function chart(result) {
+  if (chartEvents) chartEvents.abort();
+  chartEvents = new AbortController();
   const root = $("chart"); root.replaceChildren();
+  const detail = $("chart-detail"), tooltip = $("chart-tooltip");
+  tooltip.hidden = true;
   const step = result.step, start = Math.floor(result.from / step) * step;
   const count = Math.ceil((result.to - start) / step);
   const series = Object.fromEntries(["remote", "local", "unknown", "rejected", "held"].map(k => [k, Array(count).fill(0)]));
@@ -157,37 +309,104 @@ function chart(result) {
   const tick = [1, 2, 5, 10].map(n => n * magnitude).find(n => n >= peak / 4);
   const intervals = Math.ceil(peak / tick), max = intervals * tick;
   const left = 65, top = 20, width = 1000, height = 250;
-  const x = i => left + (i + 0.5) * width / count, y = n => top + height - n * height / max;
+  const x = time => left + (time - result.from) * width / (result.to - result.from);
+  const y = n => top + height - n * height / max;
+  const bounds = i => [Math.max(result.from, start + i * step), Math.min(result.to, start + (i + 1) * step)];
   for (let i = 0; i <= intervals; i++) {
     const val = tick * i, py = y(val);
     root.append(svg("line", {x1: left, y1: py, x2: left + width, y2: py, class: "grid"}), svg("text", {x: left - 8, y: py + 4, "text-anchor": "end"}, number(val)));
   }
   for (let i = 0; i < Math.min(6, count); i++) {
     const index = Math.floor(i * (count - 1) / Math.max(1, Math.min(6, count) - 1));
-    root.append(svg("text", {x: x(index), y: 298, "text-anchor": "middle"}, date(start + index * step)));
+    const [from, to] = bounds(index);
+    root.append(svg("text", {x: x((from + to) / 2), y: 298, "text-anchor": "middle"}, date(from)));
   }
   for (const [key, values] of Object.entries(series)) {
-    root.append(svg("path", {d: values.map((v, i) => (i ? "L" : "M") + x(i).toFixed(2) + "," + y(v).toFixed(2)).join(" "), class: "series " + key}));
-    if (count === 1) root.append(svg("circle", {cx: x(0), cy: y(values[0]), r: 3, class: "marker"}));
+    const path = values.map((value, i) => {
+      const [from, to] = bounds(i);
+      return `M${x(from).toFixed(2)},${y(value).toFixed(2)}H${x(to).toFixed(2)}`;
+    }).join(" ");
+    root.append(svg("path", {d: path, class: "series " + key}));
   }
-  for (const event of result.events.filter(e => e.kind === "blocked" || e.kind === "unblocked")) {
-    const px = left + (event.at - start) / (count * step) * width;
-    const marker = svg("text", {x: px, y: 16, class: "marker"}, event.kind === "blocked" ? "▼" : "▲");
+  for (const event of result.markers || []) {
+    const marker = svg("text", {x: x(event.at), y: 16, class: "marker " + event.kind}, event.kind === "blocked" ? "▼" : "▲");
     marker.append(svg("title", {}, date(event.at) + " · " + kinds[event.kind] + " · " + event.label)); root.append(marker);
   }
-  const overlay = svg("rect", {x: left, y: top, width, height, fill: "transparent", tabindex: "0", "aria-label": "Pase el cursor o pulse un tramo para analizarlo"});
-  function index(event) { const point = root.createSVGPoint(); point.x = event.clientX; point.y = event.clientY; const local = point.matrixTransform(root.getScreenCTM().inverse()); return Math.max(0, Math.min(count - 1, Math.floor((local.x - left) / width * count))); }
-  overlay.addEventListener("mousemove", event => {
-    const i = index(event); $("chart-detail").textContent = date(Math.max(result.from, start + i * step)) + " · " + ["remote", "local", "unknown", "rejected", "held"].map((k, n) => ["Remotos", "Locales", "Sin clasificar", "Rechazados", "Retenidos"][n] + ": " + number(series[k][i])).join(" · ");
+  const labels = {remote: "Remotos", local: "Locales", unknown: "Sin clasificar", rejected: "Rechazados", held: "Retenidos"};
+  const summary = read => Object.entries(labels).map(([key, label]) => label + ": " + number(read(series[key])));
+  const total = "Total del periodo · " + summary(values => values.reduce((sum, value) => sum + value, 0)).join(" · ");
+  const selection = svg("rect", {y: top, height, width: 0, class: "chart-selection"});
+  const overlay = svg("rect", {x: left, y: top, width, height, fill: "transparent", class: "chart-overlay",
+    "aria-label": "Arrastre para seleccionar un periodo"});
+  let drag;
+  function localPoint(event) {
+    const point = root.createSVGPoint(); point.x = event.clientX; point.y = event.clientY;
+    return point.matrixTransform(root.getScreenCTM().inverse());
+  }
+  const plotX = point => Math.max(left, Math.min(left + width, point.x));
+  const timeAt = px => result.from + (px - left) / width * (result.to - result.from);
+  function resetHover() { detail.textContent = total; tooltip.hidden = true; }
+  function hover(event, point) {
+    if (point.x < left || point.x > left + width || point.y < top || point.y > top + height) {
+      resetHover(); return;
+    }
+    const i = Math.min(count - 1, Math.floor((timeAt(point.x) - start) / step));
+    const title = date(bounds(i)[0]), values = summary(items => items[i]);
+    detail.textContent = title + " · " + values.join(" · ");
+    if (event.pointerType === "touch") return;
+    tooltip.replaceChildren(node("strong", title), ...values.map(value => node("div", value)));
+    tooltip.hidden = false;
+    const plotEdge = Math.min(overlay.getBoundingClientRect().right, root.parentElement.getBoundingClientRect().right, innerWidth);
+    const box = tooltip.getBoundingClientRect(), gap = 12;
+    const px = event.clientX + gap + box.width > plotEdge ? event.clientX - gap - box.width : event.clientX + gap;
+    tooltip.style.left = `${Math.max(4, Math.min(innerWidth - box.width - 4, px))}px`;
+    tooltip.style.top = `${Math.max(4, Math.min(innerHeight - box.height - 4, event.clientY + gap))}px`;
+  }
+  function cancelDrag() {
+    drag = undefined;
+    selection.setAttribute("width", "0");
+    resetHover();
+  }
+  resetHover();
+  overlay.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary || drag) return;
+    drag = {id: event.pointerId, x: plotX(localPoint(event)), clientX: event.clientX};
+    overlay.setPointerCapture(event.pointerId);
   });
-  overlay.addEventListener("click", event => {
-    const i = index(event); $("period").value = "custom"; $("custom-range").hidden = false;
-    $("from").value = localInput(Math.max(result.from, start + i * step)); $("to").value = localInput(Math.min(result.to, start + (i + 1) * step)); load(true);
+  overlay.addEventListener("pointermove", event => {
+    if (!event.isPrimary) return;
+    const point = localPoint(event);
+    if (drag?.id === event.pointerId) {
+      const px = plotX(point);
+      selection.setAttribute("x", Math.min(drag.x, px));
+      selection.setAttribute("width", Math.abs(px - drag.x));
+    }
+    hover(event, point);
   });
-  root.append(overlay);
+  overlay.addEventListener("pointerup", event => {
+    if (drag?.id !== event.pointerId) return;
+    const point = localPoint(event), px = plotX(point), initial = drag;
+    cancelDrag();
+    if (Math.abs(event.clientX - initial.clientX) < 4 || initial.x === px) {
+      if (event.pointerType !== "touch") hover(event, point);
+      return;
+    }
+    const from = Math.max(result.from, Math.floor(timeAt(Math.min(initial.x, px)) / 60) * 60);
+    const to = Math.min(result.to, Math.ceil(timeAt(Math.max(initial.x, px)) / 60) * 60);
+    if (to <= from) return;
+    $("period").value = "custom"; $("custom-range").hidden = false;
+    $("from").value = localInput(from); $("to").value = localInput(to); load(true);
+  });
+  overlay.addEventListener("pointercancel", cancelDrag);
+  overlay.addEventListener("lostpointercapture", () => { if (drag) cancelDrag(); });
+  overlay.addEventListener("pointerleave", resetHover);
+  overlay.addEventListener("blur", resetHover);
+  window.addEventListener("blur", cancelDrag, {signal: chartEvents.signal});
+  root.append(selection, overlay);
 }
 function localInput(seconds) { const d = new Date(seconds * 1000); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
 $("timezone").textContent = "Horas: " + Intl.DateTimeFormat().resolvedOptions().timeZone + "; tramos alineados en UTC";
+for (const [label, explanation] of Object.values(actions)) $("actions-help").append(node("dt", label), node("dd", explanation));
 $("from").value = localInput(Date.now() / 1000 - 86400); $("to").value = localInput(Date.now() / 1000);
 for (const id of ["bucket", "origin", "destination", "ignored"]) $(id).addEventListener("change", () => load(true));
 $("period").addEventListener("change", () => { $("custom-range").hidden = $("period").value !== "custom"; if ($("period").value !== "custom") load(true); });

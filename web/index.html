@@ -8,7 +8,7 @@
   <script src="assets/app.js" defer></script>
 </head>
 <body>
-  <header><div><p class="eyebrow">OUTBOUND SPAM · 2.0</p><h1>Actividad de correo</h1><p>SMTP autenticado y envíos locales · Histórico de 60 días</p></div><button id="refresh" type="button">Actualizar</button></header>
+  <header><div><p class="eyebrow">OUTBOUND SPAM</p><h1>Actividad de correo</h1><p>SMTP autenticado y envíos locales · Histórico de 60 días</p></div><button id="refresh" type="button">Actualizar</button></header>
   <main>
     <section class="panel filters" aria-label="Filtros de actividad">
       <div class="filter-grid">
@@ -28,17 +28,27 @@
     <p id="error" class="error" role="alert" hidden></p>
     <section id="cards" class="cards" aria-label="Resumen del periodo"></section>
     <section class="panel chart-panel"><div class="section-heading"><h2>Evolución de envíos</h2><span id="range-label"></span></div>
-      <div class="legend"><span class="remote">Remotos</span><span class="local">Locales</span><span class="unknown">Sin clasificar</span><span class="rejected">Rechazados</span><span class="held">Nuevas retenciones</span><span>▼ Bloqueo · ▲ Desbloqueo</span></div>
+      <div class="legend"><span class="remote">Remotos</span><span class="local">Locales</span><span class="unknown">Sin clasificar</span><span class="rejected">Rechazados</span><span class="held">Nuevas retenciones</span><span class="chart-markers"><b class="rejected">▼</b> Bloqueo · <b class="local">▲</b> Desbloqueo</span></div>
       <div class="chart-scroll"><svg id="chart" viewBox="0 0 1100 320" role="img" aria-label="Evolución temporal de los envíos"></svg></div>
-      <p id="chart-detail">Pase el cursor para ver cifras. Pulse un tramo para analizarlo.</p>
+      <div id="chart-tooltip" class="chart-tooltip" hidden aria-hidden="true"></div>
+      <p id="chart-detail"></p>
+      <p class="muted">Pase el cursor para ver las cifras de cada tramo. Arrastre sobre la gráfica para analizar otro periodo.</p>
       <p class="muted">Aceptados: una unidad por destinatario o mensaje, sin sumar reintentos. Los mensajes mixtos aparecen en ambas series. Retenciones y rechazos son eventos, no nuevos envíos. «Entregado» significa aceptado por el siguiente transporte, no recepción final en el buzón remoto.</p>
     </section>
     <section class="panel"><div class="section-heading"><h2>Actividad por usuario</h2><div><button id="previous" type="button" disabled>Anterior</button><button id="next" type="button" disabled>Siguiente</button></div></div><p class="muted">Hasta 100 filas por página, ordenadas por destinatarios. Estados de los destinatarios aceptados en el periodo; las entregas posteriores actualizan su estado.</p>
-      <h3>Destinos remotos</h3><div id="remote-table" class="table-scroll"></div>
-      <h3>Destinos locales</h3><div id="local-table" class="table-scroll"></div>
-      <details><summary>Destinos sin clasificar</summary><div id="unknown-table" class="table-scroll"></div></details>
+      <p id="activity-key">Estados: <span class="delivery-counts"><span class="sent">Entregados</span> | <span class="deferred">Diferidos</span> | <span class="bounced">Fallidos</span> | <span class="pending">Pendientes</span></span></p>
+      <div id="activity" class="table-scroll"></div>
     </section>
     <section class="panel"><h2>Bloqueos, retenciones y rechazos</h2><p class="muted">Últimos 100 eventos del periodo y usuarios seleccionados. Fin de retención significa que el mensaje dejó de estar en HOLD; no confirma por sí solo su entrega.</p><div id="events" class="table-scroll"></div></section>
+    <section class="panel" aria-labelledby="problems-title">
+      <h2 id="problems-title">Bloqueos y alertas</h2>
+      <p class="muted">Estado actual de todas las cuentas con alertas, bloqueo o correo en HOLD. No depende de los filtros de estadísticas.</p>
+      <p id="action-result" role="status" hidden></p>
+      <div id="problems" class="table-scroll"></div>
+      <h3>Qué hace cada acción</h3>
+      <p>Todas las operaciones del menú Acciones requieren confirmación y se aplican a la cuenta indicada. Ver retenidos solo consulta el detalle.</p>
+      <dl id="actions-help"></dl>
+    </section>
     <footer>Sin recursos externos · <span id="timezone"></span> · Refresco cada 60 segundos mientras la pestaña esté visible</footer>
   </main>
 </body>

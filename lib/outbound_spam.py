@@ -31,7 +31,7 @@ from postfix_settings import restart_postfix, MonitorError, LocalGuard, Websites
 import runtime
 from state_recovery import Recovery, check_database, corruption
 
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 MIN_NOTICE_INTERVAL = 6 * 3600
 QUEUE_MISSING_GRACE = 240
 QUEUE_ID = re.compile(r"^[A-Za-z0-9]{5,32}$")
@@ -2082,6 +2082,13 @@ def manage(store, config, commands, args, now):
     account = account.casefold()
     if is_local(account):
         account = "local:" + str(int(account.split(":", 1)[1]))
+    revision = getattr(args, "dashboard_state", None)
+    if revision is not None:
+        from dashboard import OPERATIONS, account_states
+        operation = next((name for name in OPERATIONS if getattr(args, name.replace("-", "_"), None)), None)
+        state = account_states(store.db, account).get(account)
+        if not state or revision != state["revision"] or operation not in state["actions"]:
+            raise MonitorError("El estado de la cuenta cambió. Revise la tabla antes de confirmar de nuevo.")
     if store.get("recovery_pause") and any((getattr(args, "resolve_user", None), getattr(args, "block_user", None), args.unblock)):
         raise MonitorError("Historial crítico incompleto: conserve las restricciones y restaure una copia verificada antes de resolver/bloquear/desbloquear")
     if getattr(args, "block_user", None):
@@ -2329,6 +2336,7 @@ def cli():
     p.add_argument("--lock-wait", type=float, help="Segundos para esperar una operación activa")
     p.add_argument("--sender", help="Remitente del sobre a comprobar; solo con --inspect-local-user")
     p.add_argument("--upgrade-lock-fd", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--dashboard-state", help=argparse.SUPPRESS)
     choices = p.add_mutually_exclusive_group()
     choices.add_argument("--yes", action="store_true", help="Aceptar creación del bloque Postfix sin pregunta")
     choices.add_argument("--skip-postfix", action="store_true", help="Guardar límites sin modificar/reiniciar Postfix")
