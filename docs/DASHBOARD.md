@@ -81,7 +81,7 @@ Abrir `https://su-dominio/spam-status/` en el navegador. Directamente en el serv
 - Filtros comunes por origen SMTP/sendmail, destino local/remoto/sin clasificar y condición de cuenta ignorada.
 - Buscador de todos los usuarios registrados, con paginación y selección múltiple de hasta 200 identidades por consulta. El catálogo no depende del intervalo elegido. Se muestran email, nombre UNIX y dominios disponibles; la identidad local interna sigue siendo `local:UID`.
 - Gráfica de destinatarios o mensajes aceptados y entregas notificadas. Rechazos en rojo, retenciones en naranja, marcas de bloqueo en rojo y de desbloqueo en verde.
-- Desde 2.2.0, la gráfica muestra segmentos horizontales por tramo. El recuadro flotante muestra el tramo bajo el puntero; al salir se restauran los totales del periodo. Arrastrar y soltar selecciona un nuevo intervalo.
+- La gráfica une los valores de tramos consecutivos con líneas rectas. El recuadro flotante muestra el tramo bajo el puntero; al salir se restauran los totales del periodo. Arrastrar y soltar selecciona un nuevo intervalo.
 - Una tabla por usuario y origen, con grupos de columnas para destinos remotos, locales y sin clasificar cuando los haya. Cada página contiene hasta 100 cuentas con todos sus destinos. La cifra de retenidos y el resaltado de cuentas bloqueadas o con alerta corresponden al estado actual.
 - Cronología de los últimos 100 eventos relevantes del periodo. Los rechazos incluyen motivo, remitente, destinatario y asunto si sigue disponible en el estado operativo para ese mensaje.
 - La última sección, «Bloqueos y alertas», muestra el estado actual y el detalle del correo retenido, independientemente de los filtros de estadísticas.

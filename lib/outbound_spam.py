@@ -31,7 +31,7 @@ from postfix_settings import restart_postfix, MonitorError, LocalGuard, Websites
 import runtime
 from state_recovery import Recovery, check_database, corruption
 
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 MIN_NOTICE_INTERVAL = 6 * 3600
 QUEUE_MISSING_GRACE = 240
 QUEUE_ID = re.compile(r"^[A-Za-z0-9]{5,32}$")

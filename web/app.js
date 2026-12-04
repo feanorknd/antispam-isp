@@ -322,11 +322,17 @@ function chart(result) {
     root.append(svg("text", {x: x((from + to) / 2), y: 298, "text-anchor": "middle"}, date(from)));
   }
   for (const [key, values] of Object.entries(series)) {
+    const className = "series " + key;
+    if (count === 1) {
+      root.append(svg("circle", {cx: x((result.from + result.to) / 2), cy: y(values[0]), r: 3, class: className}));
+      continue;
+    }
     const path = values.map((value, i) => {
       const [from, to] = bounds(i);
-      return `M${x(from).toFixed(2)},${y(value).toFixed(2)}H${x(to).toFixed(2)}`;
+      const command = i === 0 ? "M" : "L";
+      return `${command}${x((from + to) / 2).toFixed(2)},${y(value).toFixed(2)}`;
     }).join(" ");
-    root.append(svg("path", {d: path, class: "series " + key}));
+    root.append(svg("path", {d: path, class: className}));
   }
   for (const event of result.markers || []) {
     const marker = svg("text", {x: x(event.at), y: 16, class: "marker " + event.kind}, event.kind === "blocked" ? "▼" : "▲");

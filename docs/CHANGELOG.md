@@ -1,5 +1,9 @@
 # Cambios efectuados
 
+## 2.2.1 — 2026-12-04
+
+- Restablece las líneas continuas con picos en la gráfica de evolución de envíos.
+
 ## 2.2.0 — 2026-12-04
 
 - Tabla única de actividad, con estados de entrega por destino y resaltado de cuentas con bloqueo o alerta.
