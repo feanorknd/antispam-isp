@@ -210,27 +210,24 @@ function problemTable(rows) {
     tr.append(node("td", row.label), node("td", row.origin === "smtp" ? "SMTP" : "sendmail"),
       node("td", state.join(" · "), "rejected"), node("td", reason), node("td", incident ? date(incident.opened) : "—"));
     const heldCell = node("td", number(row.held), row.held ? "rejected held-count" : "");
-    const controls = node("td");
+    const controls = node("td"), list = node("div", undefined, "action-list");
     tr.append(heldCell, controls);
     if (row.held) {
       const detailsRow = body.insertRow(), details = detailsRow.insertCell();
       details.colSpan = headings.length; detailsRow.hidden = true;
       const button = node("button", "Ver retenidos"); button.type = "button"; button.setAttribute("aria-expanded", "false");
       button.addEventListener("click", () => showHeld(row, detailsRow, details, button, detailsRow.hidden));
-      controls.append(button);
+      list.append(button);
       if (openHeld.has(row.account)) showHeld(row, detailsRow, details, button, true);
     } else openHeld.delete(row.account);
-    if (row.actions.length) {
-      const menu = node("details", undefined, "action-menu"), list = node("div", undefined, "action-list");
-      menu.append(node("summary", "Acciones"), list);
-      for (const action of Object.keys(actions).filter(key => row.actions.includes(key))) {
-        const button = node("button", actions[action][0]); button.type = "button"; button.disabled = actionPending;
-        if (["delete-held", "purge-user-queue"].includes(action)) button.classList.add("rejected");
-        button.addEventListener("click", () => { menu.open = false; performAction(row, action); });
-        list.append(button);
-      }
-      controls.append(menu);
-    } else if (!row.held) controls.textContent = "—";
+    for (const action of Object.keys(actions).filter(key => row.actions.includes(key))) {
+      const button = node("button", actions[action][0]); button.type = "button"; button.disabled = actionPending;
+      button.dataset.action = action;
+      if (["delete-held", "purge-user-queue"].includes(action)) button.classList.add("rejected");
+      button.addEventListener("click", () => performAction(row, action));
+      list.append(button);
+    }
+    controls.append(list.childElementCount ? list : "—");
   }
   container.append(table);
 }
@@ -261,7 +258,7 @@ async function performAction(row, action) {
   const [label, effect] = actions[action];
   if (actionPending || !window.confirm(`${label} · ${row.account}\n\n${effect}\n\n¿Confirmas la acción?`)) return;
   actionPending = true;
-  for (const button of $("problems").querySelectorAll(".action-list button")) button.disabled = true;
+  for (const button of $("problems").querySelectorAll(".action-list button[data-action]")) button.disabled = true;
   const notice = $("action-result");
   notice.hidden = false; notice.className = ""; notice.textContent = `Ejecutando «${label}» para ${row.account}…`;
   try {

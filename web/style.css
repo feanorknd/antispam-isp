@@ -20,8 +20,7 @@ button.account-problem{background:color-mix(in srgb,var(--red) 15%,var(--panel))
 .chart-selection{fill:#ff972f;fill-opacity:.28;pointer-events:none}
 .chart-tooltip{position:fixed;z-index:5;pointer-events:none;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:8px;box-shadow:0 4px 16px #0003;padding:8px 12px;font-size:13px;font-variant-numeric:tabular-nums}
 .chart-tooltip:not([hidden]){display:grid;gap:2px}
-.action-menu{display:inline-block;margin:0 0 0 8px;vertical-align:top}
-.action-list{display:grid;gap:4px;margin-top:4px}
+.action-list{display:grid;gap:4px;width:12rem}
 .action-list button{text-align:left}
 #actions-help dt{font-weight:700;margin-top:8px}
 #actions-help dd{margin-left:0;color:var(--muted)}

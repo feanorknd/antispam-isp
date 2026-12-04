@@ -1,5 +1,9 @@
 # Cambios efectuados
 
+## 2.2.2 — 2026-12-04
+
+- Muestra las acciones disponibles de cada cuenta como botones iguales en vertical, sin desplegable.
+
 ## 2.2.1 — 2026-12-04
 
 - Restablece las líneas continuas con picos en la gráfica de evolución de envíos.

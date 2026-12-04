@@ -91,7 +91,7 @@ Los estados de las tablas corresponden a los mensajes **aceptados en el interval
 
 ### Autorizar acciones web desde Nginx (2.2.0+)
 
-La sección «Bloqueos y alertas» es de consulta con la configuración habitual. Para habilitar su menú de administración, mantenga el backend en `127.0.0.1`, use HTTPS y la autenticación del proxy, y guarde un valor aleatorio de 64 caracteres hexadecimales en `dashboard-admin.token` dentro del `state_dir` del servicio. El fichero debe pertenecer al usuario del servicio y tener modo `0600`. Por ejemplo, como root y con el directorio de estado correcto: `umask 077; openssl rand -hex 32 > /var/lib/outbound-spam/dashboard-admin.token`.
+La sección «Bloqueos y alertas» es de consulta con la configuración habitual. Para habilitar sus acciones administrativas, mantenga el backend en `127.0.0.1`, use HTTPS y la autenticación del proxy, y guarde un valor aleatorio de 64 caracteres hexadecimales en `dashboard-admin.token` dentro del `state_dir` del servicio. El fichero debe pertenecer al usuario del servicio y tener modo `0600`. Por ejemplo, como root y con el directorio de estado correcto: `umask 077; openssl rand -hex 32 > /var/lib/outbound-spam/dashboard-admin.token`.
 
 En un fichero de configuración privado de Nginx (modo `0600` y propietario root), dentro del contexto `http`, autorice por nombre de usuario autenticado:
 
@@ -109,7 +109,7 @@ proxy_set_header X-Outbound-Spam-Admin $outbound_spam_admin_token;
 proxy_set_header X-Outbound-Spam-Operator $remote_user;
 ```
 
-Valide y recargue Nginx. Compruebe que con una cuenta autorizada aparecen las acciones y que para una cuenta de consulta no aparecen. El menú pide confirmación en todas las operaciones; el servidor comprueba de nuevo el estado de la cuenta bajo el mismo bloqueo que usa el CLI y registra operador, cuenta, acción y resultado en el log operativo. Retirar el fichero o la asignación del usuario deshabilita su acceso.
+Valide y recargue Nginx. Compruebe que con una cuenta autorizada aparecen los botones de las acciones disponibles y que para una cuenta de consulta no aparecen. Cada operación administrativa pide confirmación; el servidor comprueba de nuevo el estado de la cuenta bajo el mismo bloqueo que usa el CLI y registra operador, cuenta, acción y resultado en el log operativo. Retirar el fichero o la asignación del usuario deshabilita su acceso.
 
 Local/remoto sigue la clasificación del monitor y los transportes efectivos de Postfix, incluyendo la distinción de filtros loopback. Usar un relay no cambia por sí solo la categoría. Alias, transportes propios y reinyecciones conservan las limitaciones documentadas en [ARCHITECTURE.md](ARCHITECTURE.md).
 
