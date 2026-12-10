@@ -258,10 +258,10 @@ function table(rows) {
     }
     tr.append(cell, node("td", row.origin === "smtp" ? "SMTP" : "sendmail"));
     for (const [key] of groups) {
-      const {messages = 0, recipients = 0, sent = 0, deferred = 0, bounced = 0} = row.destinations?.[key] || {};
+      const {messages = 0, recipients = 0, sent = 0, deferred = 0, bounced = 0, rejected = 0} = row.destinations?.[key] || {};
       const pending = Math.max(0, recipients - sent - deferred - bounced);
       const values = node("span", undefined, "delivery-counts");
-      for (const [i, [name, value]] of Object.entries({sent, deferred, bounced, pending}).entries()) {
+      for (const [i, [name, value]] of Object.entries({sent, deferred, bounced, pending, rejected}).entries()) {
         if (i) values.append(" | ");
         values.append(node("span", number(value), name));
       }

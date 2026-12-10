@@ -1,5 +1,9 @@
 # Cambios efectuados
 
+## 2.2.6 — 2026-12-10
+
+- «Actividad por usuario» muestra «Rechazados» en rojo al final de los estados, separado de los fallos tras la aceptación. También incluye las cuentas con rechazos y sin destinatarios aceptados.
+
 ## 2.2.5 — 2026-12-10
 
 - El detalle de eventos muestra el total de rechazados, navega a la primera, anterior, siguiente o última página e indica la página actual y el número de páginas. Muestra 25 eventos por defecto y permite elegir 50 o 100.

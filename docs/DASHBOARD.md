@@ -1,6 +1,6 @@
 # Dashboard e histórico
 
-Versión estable **2.2.5**. Para instalar o actualizar desde un release, consulte [UPGRADE.md](UPGRADE.md).
+Versión estable **2.2.6**. Para instalar o actualizar desde un release, consulte [UPGRADE.md](UPGRADE.md).
 
 La rama `1.5` conserva la última versión de pruebas y la rama `1.3` mantiene las correcciones de la línea anterior. El release `v1.3.4` sigue disponible para recuperación.
 
@@ -17,12 +17,12 @@ sudo systemctl status outbound-spam.service
 
 El actualizador incorpora las variables ausentes, deja `analytics_enabled=true` por defecto y reinicia únicamente el servicio que estuviera activo. Una asignación existente `analytics_enabled=false` se conserva. No se necesita instalar una versión intermedia ni ejecutar de nuevo los instaladores de guards/servicio.
 
-También se puede copiar `outbound-spam-2.2.5.tar.gz` y `SHA256SUMS` a un directorio de preparación. En ese directorio:
+También se puede copiar `outbound-spam-2.2.6.tar.gz` y `SHA256SUMS` a un directorio de preparación. En ese directorio:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf outbound-spam-2.2.5.tar.gz
-sudo ./outbound-spam-2.2.5/install.sh --target /root/scripts --config /root/scripts/outbound-spam.conf
+tar -xzf outbound-spam-2.2.6.tar.gz
+sudo ./outbound-spam-2.2.6/install.sh --target /root/scripts --config /root/scripts/outbound-spam.conf
 sudo /root/scripts/outbound-spam.sh --version
 sudo /root/scripts/outbound-spam.sh --doctor
 sudo systemctl status outbound-spam.service
@@ -82,7 +82,7 @@ Abrir `https://su-dominio/spam-status/` en el navegador. Directamente en el serv
 - Buscador de todos los usuarios registrados, con paginación y selección múltiple de hasta 200 identidades por consulta. El catálogo no depende del intervalo elegido. Se muestran email, nombre UNIX y dominios disponibles; la identidad local interna sigue siendo `local:UID`.
 - Gráfica de destinatarios o mensajes aceptados y entregas notificadas. Rechazos en rojo, retenciones en naranja, marcas de bloqueo en rojo y de desbloqueo en verde.
 - La gráfica une los valores de tramos consecutivos con líneas rectas. El recuadro flotante muestra el tramo bajo el puntero; al salir se restauran los totales del periodo. Arrastrar y soltar selecciona un nuevo intervalo.
-- Una tabla de actividad con una fila por usuario y origen, y grupos de columnas para destinos remotos, locales y sin clasificar cuando los haya. Cada página contiene hasta 100 cuentas con todos sus destinos. El estado muestra entregados, diferidos, fallidos y pendientes en ese orden. La cifra de retenidos y el resaltado de cuentas bloqueadas o con alerta corresponden al estado actual.
+- Una tabla de actividad con una fila por usuario y origen, y grupos de columnas para destinos remotos, locales y sin clasificar cuando los haya. Cada página contiene hasta 100 cuentas con todos sus destinos, incluidas las que solo tengan rechazos. Los estados son Entregados, Diferidos, Fallidos, Pendientes y Rechazados. «Fallidos» cuenta rebotes o caducidades tras la aceptación; «Rechazados» cuenta en rojo los intentos rechazados en el periodo, en «Sin clasificar» si no consta la categoría del destino. La cifra de retenidos y el resaltado de cuentas bloqueadas o con alerta corresponden al estado actual.
 - «Bloqueos y alertas» muestra el estado actual y el detalle del correo retenido, independientemente de los filtros de estadísticas. Cada fila muestra solo los botones disponibles, del mismo tamaño y apilados en vertical. Las operaciones administrativas requieren confirmación y sus efectos se explican debajo de la tabla. «Ver retenidos» es una consulta.
 - «Bloqueos, retenciones y rechazos» empieza con el resumen por cuenta, de hasta 100 filas por página, ordenado por número de rechazos. Solo aparecen cuentas con rechazos en el periodo y los filtros seleccionados. Se cuentan los asuntos, destinatarios y países distintos conocidos en esos rechazos. Una entrega cuenta una vez por mensaje si el siguiente transporte lo aceptó para al menos un destinatario en el periodo filtrado.
 - Debajo del resumen, el detalle muestra el número de rechazados y, si hay otros tipos de evento, el total de eventos del filtro. Las flechas permiten saltar a la primera, anterior, siguiente o última página. Se muestran 25 eventos por página por defecto, con opciones de 50 y 100, del evento más reciente al más antiguo.
