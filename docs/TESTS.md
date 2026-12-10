@@ -4,7 +4,9 @@ Los directorios de pruebas y datos de validación se conservan **fuera del repos
 
 ## Pruebas locales
 
-Versión estable 2.0: ver [RELEASE_2.0.0.md](RELEASE_2.0.0.md) para histórico, corrupción aislada, integración Nginx, actualizadores publicados 1.3.0–1.3.4 y presupuesto de CPU. Herramientas: `tools/test_release200.py`, `tools/test_analytics.py`, `tools/test_dashboard_proxy.py`, `tools/test_release150.py` y `tools/benchmark_analytics.py`. La matriz 1.3.x ejecuta el CLI antiguo y arranca el demonio real tras el upgrade. `LIVE_RELEASE=1` permite comprobar además la descarga oficial después de publicar, sin sustituir el downloader.
+Validación de 2.0.0: ver [RELEASE_2.0.0.md](RELEASE_2.0.0.md) para histórico, corrupción aislada, integración Nginx, actualizadores publicados 1.3.0–1.3.4 y presupuesto de CPU. Herramientas: `tools/test_release200.py`, `tools/test_analytics.py`, `tools/test_dashboard_proxy.py`, `tools/test_release150.py` y `tools/benchmark_analytics.py`. La matriz 1.3.x ejecuta el CLI antiguo y arranca el demonio real tras el upgrade. `LIVE_RELEASE=1` permite comprobar además la descarga oficial después de publicar, sin sustituir el downloader.
+
+Validación de 2.2.3: `python3 tools/test_analytics.py -v` comprueba la IP en rechazos, la reutilización de IDs de cola, la lectura del histórico anterior y el funcionamiento sin lector MMDB, sin base o sin país. Se verificó la resolución con el MMDB de prueba de MaxMind y el upgrade automático desde el paquete oficial de 2.2.2 en contenedores Ubuntu 20.04 y 24.04.
 
 Resultados 2.0.0: [TEST_RESULTS_2.0.0.json](TEST_RESULTS_2.0.0.json). Los once escenarios de upgrade por entorno incluyen los cinco releases 1.3.x con servicio activo/parado y la desactivación explícita de estadísticas. Las descargas se sustituyen por los assets del candidato para la matriz aislada; los validadores, configuración y CLI de los paquetes anteriores son reales. Se comprueba además el nuevo demonio y el contenido integrado del dashboard.
 
