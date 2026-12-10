@@ -4,7 +4,7 @@
 
 | Elemento | Versión |
 |---|---|
-| Aplicación | 2.2.3 |
+| Aplicación | 2.2.4 |
 | Esquema SQLite privado (`user_version`) | 4 |
 | Esquema SQLite estadístico, independiente | 1 |
 | Python mínimo | 3.8 |

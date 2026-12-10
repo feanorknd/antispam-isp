@@ -1,5 +1,6 @@
 """API de solo lectura y recursos locales del dashboard, independiente del prefijo del proxy."""
 import contextlib
+from functools import lru_cache
 import hmac
 import ipaddress
 import json
@@ -56,8 +57,12 @@ class Filters:
         if self.ignored not in ("all", "exclude", "only") or self.origin not in ("all", "smtp", "local") or self.destination not in ("all", "local", "remote", "unknown"):
             raise ValueError("Filtro no válido")
         self.offset = int(query.get("offset", [0])[0])
-        if not 0 <= self.offset <= 1000000:
+        self.event_offset = int(query.get("event_offset", [0])[0])
+        if not (0 <= self.offset <= 1000000 and 0 <= self.event_offset <= 1000000):
             raise ValueError("Paginación no válida")
+        self.event_user = query.get("event_user", [""])[0].strip()
+        if len(self.event_user) > 320:
+            raise ValueError("Filtro de usuario del detalle no válido")
 
     def users(self):
         clauses, args = ["1=1"], []
@@ -80,6 +85,41 @@ class Filters:
             sql += " AND %s.destination=?" % alias
             args.append(self.destination)
         return sql, args
+
+    def timeline(self):
+        # Los bloqueos no tienen destinatario y se muestran con cualquier filtro de destino.
+        where, args = self.where("e", "at", destination=False)
+        if self.destination != "all":
+            where += " AND (e.kind IN ('blocked','unblocked') OR e.destination=?)"
+            args.append(self.destination)
+        return where, args
+
+
+def rejection_columns(db):
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                       "AND name IN ('rejection_clients','rejection_envelopes')")}
+    columns, joins = [], []
+    for table, alias, fields in (("rejection_clients", "c", (("ip", "client_ip"),)),
+                                 ("rejection_envelopes", "r", (("subject", "stored_subject"), ("recipient", "stored_recipient")))):
+        for field, name in fields:
+            columns.append((alias + "." + field if table in tables else "NULL") + " AS " + name)
+        if table in tables:
+            joins.append(" LEFT JOIN " + table + " " + alias + " ON " + alias + ".event_id=e.id")
+    return ",".join(columns), "".join(joins)
+
+
+def event_page(db, filters):
+    where, args = filters.timeline()
+    if filters.event_user:
+        where += " AND (instr(lower(u.account),lower(?))>0 OR instr(lower(u.label),lower(?))>0)"
+        args += [filters.event_user, filters.event_user]
+    columns, joins = rejection_columns(db)
+    rows = [dict(r) for r in db.execute(
+        "SELECT e.at,e.account,u.label,e.kind,e.qid,e.detail,e.destination," + columns +
+        " FROM events e JOIN users u ON u.account=e.account" + joins + " WHERE " +
+        where + " AND e.kind!='sent' ORDER BY e.at DESC,e.rowid DESC LIMIT 51 OFFSET ?",
+        args + [filters.event_offset])]
+    return {"events": rows[:50], "events_offset": filters.event_offset, "events_has_more": len(rows) > 50}
 
 
 def overview(db, filters):
@@ -106,18 +146,7 @@ def overview(db, filters):
         "SELECT CAST(e.at/? AS INTEGER)*? at,e.kind,e.destination,COUNT(*) n FROM events e "
         "JOIN users u ON u.account=e.account WHERE " + event_where +
         " AND e.kind IN ('sent','rejected','held') GROUP BY 1,e.kind,e.destination ORDER BY 1", [f.step, f.step] + event_args)]
-    # Bloqueos no tienen destinatario; se muestran también al seleccionar local/remoto.
-    timeline_where, timeline_args = f.where("e", "at", destination=False)
-    if f.destination != "all":
-        timeline_where += " AND (e.kind IN ('blocked','unblocked') OR e.destination=?)"
-        timeline_args.append(f.destination)
-    has_clients = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rejection_clients'").fetchone()
-    clients_column, clients_join = (
-        ("c.ip", " LEFT JOIN rejection_clients c ON c.event_id=e.id") if has_clients else ("NULL", ""))
-    timeline = [dict(r) for r in db.execute(
-        "SELECT e.at,e.account,u.label,e.kind,e.qid,e.detail,e.destination," + clients_column +
-        " AS client_ip FROM events e JOIN users u ON u.account=e.account" + clients_join + " WHERE " +
-        timeline_where + " AND e.kind!='sent' ORDER BY e.at DESC,e.rowid DESC LIMIT 100", timeline_args)]
+    timeline_where, timeline_args = f.timeline()
     markers = [dict(r) for r in db.execute(
         "SELECT e.at,e.kind,u.label FROM events e JOIN users u ON u.account=e.account WHERE " +
         timeline_where + " AND e.kind IN ('blocked','unblocked') ORDER BY e.at", timeline_args)]
@@ -132,7 +161,7 @@ def overview(db, filters):
     return {"from": f.start, "to": f.end, "step": f.step, "bucket": f.bucket,
             "graph": graph, "event_graph": event_graph, "totals": totals, "active": active,
             "table": table[:100], "has_more": len(table) > 100, "offset": f.offset,
-            "events": timeline, "markers": markers, "incomplete_messages": incomplete}
+             "markers": markers, "incomplete_messages": incomplete, **event_page(db, f)}
 
 
 def activity(db, f, where, args):
@@ -176,71 +205,166 @@ def operational_db(directory):
         yield db
 
 
+def rejection_envelope(event):
+    detail = event["detail"]
+    recipient = event["stored_recipient"] or analytics.rejection_recipient(detail)
+    return {"recipient": recipient, "subject": event["stored_subject"],
+            "ip": event["client_ip"] or analytics.rejection_ip(detail)}
+
+
 def rejection_details(events):
     for event in events:
-        client_ip = event.pop("client_ip")
-        if event["kind"] != "rejected":
-            continue
-        detail = event["detail"]
-        prefix = re.match(r"(?:milter-)?(?:reject|discard): .*?: (?=\d{3}\b|\d\.\d)", detail)
-        reason = detail[prefix.end():].split("; from=", 1)[0] if prefix else detail.split("; from=", 1)[0]
-        reason = "SPAM REJECTED" if "spam message rejected" in reason.casefold() else reason
-        envelope = {key: re.search(r"(?:^|[; ])" + key + r"=<([^>]*)>", detail) for key in ("from", "to")}
-        event["rejection"] = {"reason": reason, "sender": envelope["from"][1] if envelope["from"] else None,
-                              "recipient": envelope["to"][1] if envelope["to"] else None, "subject": None,
-                              "ip": client_ip or analytics.rejection_ip(detail), "country": None}
+        if event["kind"] == "rejected":
+            detail = event["detail"]
+            prefix = re.match(r"(?:milter-)?(?:reject|discard): .*?: (?=\d{3}\b|\d\.\d)", detail)
+            reason = detail[prefix.end():].split("; from=", 1)[0] if prefix else detail.split("; from=", 1)[0]
+            reason = "SPAM REJECTED" if "spam message rejected" in reason.casefold() else reason
+            sender = re.search(r"(?:^|[; ])from=<([^>]*)>", detail)
+            event["rejection"] = dict(rejection_envelope(event), reason=reason, sender=sender[1] if sender else None, country=None)
+        del event["client_ip"], event["stored_subject"], event["stored_recipient"]
+
+
+def queued_rejection_detail(db, event, rejection):
+    if not event["qid"] or event["qid"] == "NOQUEUE" or (rejection["subject"] is not None and rejection["ip"]):
+        return
+    # Exigir también el rechazo operativo exacto: el ID de Postfix puede reutilizarse.
+    detail = event["detail"]
+    match = db.execute(
+        "SELECT m.id,m.created,m.account,m.subject,m.ip FROM messages m WHERE m.qid=? AND m.created<=? "
+        "AND EXISTS(SELECT 1 FROM rejections r WHERE r.qid=m.qid AND r.account=? AND r.at=? "
+        "AND substr(rtrim(r.log_line,char(13,10)),-length(?))=?) ORDER BY m.created DESC,m.id DESC LIMIT 1",
+        (event["qid"], event["at"], event["account"], event["at"], detail, detail)).fetchone()
+    if not match or match["account"] != event["account"]:
+        return
+    # Sin mayor precisión temporal, una cola reutilizada en ese mismo segundo es ambigua.
+    if match["created"] == event["at"] and db.execute(
+            "SELECT 1 FROM messages WHERE qid=? AND id<? LIMIT 1", (event["qid"], match["id"])).fetchone():
+        return
+    if rejection["subject"] is None:
+        rejection["subject"] = match["subject"]
+    rejection["ip"] = rejection["ip"] or analytics.normalized_ip(match["ip"])
 
 
 def queued_rejection_details(events, db):
     for event in events:
-        rejection = event.get("rejection")
-        if rejection is None or not event["qid"] or event["qid"] == "NOQUEUE":
-            continue
-        # Exigir también el rechazo operativo exacto: el ID de Postfix puede reutilizarse.
-        detail = event["detail"]
-        match = db.execute(
-            "SELECT m.id,m.created,m.account,m.subject,m.ip FROM messages m WHERE m.qid=? AND m.created<=? "
-            "AND EXISTS(SELECT 1 FROM rejections r WHERE r.qid=m.qid AND r.account=? AND r.at=? "
-            "AND substr(rtrim(r.log_line,char(13,10)),-length(?))=?) ORDER BY m.created DESC,m.id DESC LIMIT 1",
-            (event["qid"], event["at"], event["account"], event["at"], detail, detail)).fetchone()
-        if match and match["account"] == event["account"]:
-            rejection["subject"] = match["subject"]
-            if not rejection["ip"]:
-                # Sin mayor precisión temporal, una cola reutilizada en ese mismo segundo es ambigua.
-                ambiguous = match["created"] == event["at"] and db.execute(
-                    "SELECT 1 FROM messages WHERE qid=? AND id<? LIMIT 1", (event["qid"], match["id"])).fetchone()
-                if not ambiguous:
-                    rejection["ip"] = analytics.normalized_ip(match["ip"])
+        if event["kind"] == "rejected":
+            queued_rejection_detail(db, event, event["rejection"])
+
+
+def public_ip(ip):
+    if ip:
+        address = ipaddress.ip_address(ip)
+        address = getattr(address, "ipv4_mapped", None) or address
+        if address.is_global and not address.is_multicast:
+            return str(address)
+    return None
+
+
+@contextlib.contextmanager
+def country_reader():
+    with contextlib.ExitStack() as stack:
+        reader = None
+        try:
+            import maxminddb
+            # Cargar una copia: el actualizador local puede reemplazar el fichero.
+            reader = stack.enter_context(maxminddb.open_database(GEOIP_COUNTRY_DB, mode=maxminddb.MODE_MEMORY))
+        except Exception:
+            pass  # El lector y la base son opcionales.
+        yield reader
+
+
+def country_info(reader, ip):
+    if reader is not None and ip:
+        try:
+            record = reader.get(ip) or {}
+            country = record.get("country", {})
+            names = country.get("names", {})
+            name = names.get("es") or names.get("en")
+            code = country.get("iso_code")
+            name = name if isinstance(name, str) else None
+            return (code if isinstance(code, str) and code else name), name
+        except Exception:
+            pass
+    return None, None
 
 
 def rejection_countries(events):
     by_ip = {}
     for event in events:
         rejection = event.get("rejection")
-        if rejection and rejection["ip"]:
-            address = ipaddress.ip_address(rejection["ip"])
-            address = getattr(address, "ipv4_mapped", None) or address
-            if address.is_global and not address.is_multicast:
-                by_ip.setdefault(str(address), []).append(rejection)
+        ip = public_ip(rejection["ip"]) if rejection else None
+        if ip:
+            by_ip.setdefault(ip, []).append(rejection)
     if not by_ip:
         return
-    try:
-        import maxminddb
-    except (ImportError, OSError):
-        return
-    try:
-        # Leer una copia para no mapear un fichero que el actualizador podría estar reemplazando.
-        with maxminddb.open_database(GEOIP_COUNTRY_DB, mode=maxminddb.MODE_MEMORY) as reader:
-            for ip, rejections in by_ip.items():
-                record = reader.get(ip) or {}
-                names = record.get("country", {}).get("names", {})
-                country = names.get("es") or names.get("en")
-                if isinstance(country, str) and country:
-                    for rejection in rejections:
-                        rejection["country"] = country
-    except Exception:
-        # La base y su lector son opcionales: la IP ya está en la respuesta.
-        pass
+    with country_reader() as reader:
+        for ip, rejections in by_ip.items():
+            _, name = country_info(reader, ip)
+            if isinstance(name, str) and name:
+                for rejection in rejections:
+                    rejection["country"] = name
+
+
+def rejection_summary(db, filters, directory):
+    f = filters
+    where, args = f.where("e", "at")
+    rows = [dict(r) for r in db.execute(
+        "SELECT e.account,u.label,u.ignored,COUNT(*) AS rejected FROM events e JOIN users u ON u.account=e.account "
+        "WHERE e.kind='rejected' AND " + where + " GROUP BY e.account ORDER BY rejected DESC,e.account LIMIT 101 OFFSET ?",
+        args + [f.offset])]
+    page = {"rows": rows[:100], "has_more": len(rows) > 100, "offset": f.offset}
+    if not page["rows"]:
+        return page
+
+    accounts = [row["account"] for row in page["rows"]]
+    placeholders = ",".join("?" for _ in accounts)
+    delivery_sql = (
+        "SELECT m.account,COUNT(DISTINCT r.mid) FROM messages m JOIN recipients r ON r.mid=m.id "
+        "WHERE m.account IN (" + placeholders + ") AND m.rejected=0 AND r.delivery='sent' AND r.at>=? AND r.at<?")
+    delivery_args = accounts + [f.start, f.end]
+    if f.destination != "all":
+        delivery_sql += " AND r.destination=?"
+        delivery_args.append(f.destination)
+    delivered = dict(db.execute(delivery_sql + " GROUP BY m.account", delivery_args))
+    columns, joins = rejection_columns(db)
+    events = db.execute(
+        "SELECT e.account,e.at,e.qid,e.detail," + columns + " FROM events e JOIN users u ON u.account=e.account" + joins +
+        " WHERE e.kind='rejected' AND e.account IN (" + placeholders + ") AND " + where, accounts + args)
+    distinct = {account: (set(), set(), set()) for account in accounts}
+    with contextlib.ExitStack() as stack:
+        try:
+            source = stack.enter_context(operational_db(directory))
+        except (OSError, sqlite3.Error, ValueError):
+            source = None
+        reader = stack.enter_context(country_reader())
+
+        @lru_cache(maxsize=8192)
+        def country_key(ip):
+            return country_info(reader, public_ip(ip))[0]
+
+        for event in events:
+            rejection = rejection_envelope(event)
+            if source is not None:
+                try:
+                    queued_rejection_detail(source, event, rejection)
+                except sqlite3.Error:
+                    source = None  # El resumen conserva los datos del histórico si el estado operativo no responde.
+            subjects, recipients, countries = distinct[event["account"]]
+            subject = (rejection["subject"] or "").strip()
+            recipient = (rejection["recipient"] or "").strip()
+            if subject:
+                subjects.add(subject)
+            if recipient:
+                local, sep, domain = recipient.rpartition("@")
+                recipients.add(local + sep + domain.casefold() if sep else recipient)
+            country = country_key(rejection["ip"])
+            if country:
+                countries.add(country)
+    for row in page["rows"]:
+        account = row["account"]
+        row["subjects"], row["recipients"], row["countries"] = map(len, distinct[account])
+        row["delivered"] = delivered.get(account, 0)
+    return page
 
 
 def account_states(db, account=None):
@@ -310,6 +434,18 @@ def query(directory, endpoint, params, operator=False):
         deadline = time.monotonic() + 2
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
         db.execute("BEGIN")
+        if endpoint == "rejection-summary":
+            return rejection_summary(db, Filters(params), directory)
+        if endpoint == "events":
+            result = event_page(db, Filters(params))
+            rejection_details(result["events"])
+            try:
+                with operational_db(directory) as source:
+                    queued_rejection_details(result["events"], source)
+            except (OSError, sqlite3.Error, ValueError):
+                pass  # El histórico puede consultarse sin acceso al estado operativo.
+            rejection_countries(result["events"])
+            return result
         if endpoint == "users":
             search = params.get("search", [""])[0][:200]
             offset = int(params.get("offset", [0])[0])

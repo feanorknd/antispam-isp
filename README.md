@@ -1,6 +1,8 @@
 # Outbound Spam Monitor
 
-Control de abuso saliente **SMTP AUTH y webs PHP/sendmail**, con detección incremental, servicio systemd, informes, Monit y contención por identidad. Versión estable **2.2.3**, rama **`main`**.
+Control de abuso saliente **SMTP AUTH y webs PHP/sendmail**, con detección incremental, servicio systemd, informes, Monit y contención por identidad. Versión estable **2.2.4**, rama **`main`**.
+
+**2.2.4 añade un resumen de rechazos por usuario, muestra primero los bloqueos y alertas y permite filtrar el detalle por usuario y recorrerlo de 50 en 50.** [Documentación del dashboard](docs/DASHBOARD.md).
 
 **2.2.3 muestra la IP de conexión SMTP en los rechazos del panel**, con el país si se puede consultar [la base GeoLite2 local](docs/UPGRADE.md#país-opcional-en-los-rechazos-smtp).
 
@@ -35,7 +37,7 @@ VERSION                       Versión de la distribución
 
 ## Instalación y actualización
 
-Descargar `outbound-spam-2.2.3.tar.gz` y `SHA256SUMS` del [release 2.2.3](https://github.com/feanorknd/antispam-isp/releases/tag/v2.2.3), comprobar el checksum, extraer y ejecutar:
+Descargar `outbound-spam-2.2.4.tar.gz` y `SHA256SUMS` del [release 2.2.4](https://github.com/feanorknd/antispam-isp/releases/tag/v2.2.4), comprobar el checksum, extraer y ejecutar:
 
 ```bash
 sudo ./install.sh --install-deps

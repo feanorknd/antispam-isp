@@ -1,6 +1,6 @@
 # Dashboard e histórico
 
-Versión estable **2.2.3**. Para instalar o actualizar desde un release, consulte [UPGRADE.md](UPGRADE.md).
+Versión estable **2.2.4**. Para instalar o actualizar desde un release, consulte [UPGRADE.md](UPGRADE.md).
 
 La rama `1.5` conserva la última versión de pruebas y la rama `1.3` mantiene las correcciones de la línea anterior. El release `v1.3.4` sigue disponible para recuperación.
 
@@ -17,12 +17,12 @@ sudo systemctl status outbound-spam.service
 
 El actualizador incorpora las variables ausentes, deja `analytics_enabled=true` por defecto y reinicia únicamente el servicio que estuviera activo. Una asignación existente `analytics_enabled=false` se conserva. No se necesita instalar una versión intermedia ni ejecutar de nuevo los instaladores de guards/servicio.
 
-También se puede copiar `outbound-spam-2.2.3.tar.gz` y `SHA256SUMS` a un directorio de preparación. En ese directorio:
+También se puede copiar `outbound-spam-2.2.4.tar.gz` y `SHA256SUMS` a un directorio de preparación. En ese directorio:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf outbound-spam-2.2.3.tar.gz
-sudo ./outbound-spam-2.2.3/install.sh --target /root/scripts --config /root/scripts/outbound-spam.conf
+tar -xzf outbound-spam-2.2.4.tar.gz
+sudo ./outbound-spam-2.2.4/install.sh --target /root/scripts --config /root/scripts/outbound-spam.conf
 sudo /root/scripts/outbound-spam.sh --version
 sudo /root/scripts/outbound-spam.sh --doctor
 sudo systemctl status outbound-spam.service
@@ -83,8 +83,9 @@ Abrir `https://su-dominio/spam-status/` en el navegador. Directamente en el serv
 - Gráfica de destinatarios o mensajes aceptados y entregas notificadas. Rechazos en rojo, retenciones en naranja, marcas de bloqueo en rojo y de desbloqueo en verde.
 - La gráfica une los valores de tramos consecutivos con líneas rectas. El recuadro flotante muestra el tramo bajo el puntero; al salir se restauran los totales del periodo. Arrastrar y soltar selecciona un nuevo intervalo.
 - Una tabla de actividad con una fila por usuario y origen, y grupos de columnas para destinos remotos, locales y sin clasificar cuando los haya. Cada página contiene hasta 100 cuentas con todos sus destinos. El estado muestra entregados, diferidos, fallidos y pendientes en ese orden. La cifra de retenidos y el resaltado de cuentas bloqueadas o con alerta corresponden al estado actual.
-- Cronología de los últimos 100 eventos relevantes del periodo. Los rechazos incluyen motivo, remitente, destinatario y asunto, o `<not logged>` si el asunto no está disponible. Si Postfix registró la IP de conexión SMTP (IPv4 o IPv6), se muestra como `IP: …`. Cuando [GeoLite2 está disponible](UPGRADE.md#país-opcional-en-los-rechazos-smtp) y devuelve un país, se muestra `IP: … (País)`.
-- La última sección, «Bloqueos y alertas», muestra el estado actual y el detalle del correo retenido, independientemente de los filtros de estadísticas. Cada fila muestra solo los botones disponibles, del mismo tamaño y apilados en vertical. Las operaciones administrativas requieren confirmación y sus efectos se explican debajo de la tabla. «Ver retenidos» es una consulta.
+- «Bloqueos y alertas» muestra el estado actual y el detalle del correo retenido, independientemente de los filtros de estadísticas. Cada fila muestra solo los botones disponibles, del mismo tamaño y apilados en vertical. Las operaciones administrativas requieren confirmación y sus efectos se explican debajo de la tabla. «Ver retenidos» es una consulta.
+- «Bloqueos, retenciones y rechazos» empieza con el resumen por cuenta, de hasta 100 filas por página, ordenado por número de rechazos. Solo aparecen cuentas con rechazos en el periodo y los filtros seleccionados. Se cuentan los asuntos, destinatarios y países distintos conocidos en esos rechazos. Una entrega cuenta una vez por mensaje si el siguiente transporte lo aceptó para al menos un destinatario en el periodo filtrado.
+- Debajo del resumen, el detalle de eventos tiene su propia paginación de 50 en 50, del evento más reciente al más antiguo, y un filtro por usuario o email que afecta solo al detalle. Los rechazos incluyen motivo, remitente, destinatario y asunto, o `<not logged>` si el asunto no está disponible. Si Postfix registró la IP de conexión SMTP (IPv4 o IPv6), se muestra como `IP: …`. Cuando [GeoLite2 está disponible](UPGRADE.md#país-opcional-en-los-rechazos-smtp) y devuelve un país, se muestra `IP: … (País)`.
 - Refresco cada 60 segundos mientras la pestaña esté visible, sin refresco periódico para rangos históricos fijos. Los cambios de filtros cancelan las consultas anteriores. No hay recursos CDN, cuentas cloud ni dependencias pip/npm en el servidor.
 
 Los estados de las tablas corresponden a los mensajes **aceptados en el intervalo** y su último estado conocido; la gráfica de entregas se sitúa en el instante de la entrega observada. Un mensaje mixto cuenta una vez en cada categoría de destino y una sola vez en el total global de mensajes. Los reintentos no añaden destinatarios ni entregas correctas duplicadas.
@@ -123,7 +124,7 @@ Para tráfico monitorizado se aprovecha también la información de destinatario
 
 Se registran rechazos SMTP/cleanup atribuibles a una identidad fiable. Algunos fallos de sendmail/postdrop solo se escriben en stderr y no proporcionan destinatarios en el log: el panel muestra su bloqueo de cuenta, pero no puede contar intentos que Postfix no registra. `sent` remoto significa aceptación por el siguiente servidor, incluido un relay; no prueba entrega en el buzón final. Fin de HOLD no equivale por sí mismo a entrega.
 
-En un rechazo anterior al upgrade se puede mostrar la IP si aún figura en el detalle del evento o en su registro de cola correlacionado. Si la conexión pasó por un relay SMTP, la IP puede ser la de ese relay.
+En un rechazo anterior al upgrade se puede mostrar la IP si aún figura en el detalle del evento o en su registro de cola correlacionado. Si la conexión pasó por un relay SMTP, la IP puede ser la de ese relay. Los asuntos ya registrados que aún puedan correlacionarse con el estado operativo también entran en el resumen; la versión 2.2.4 conserva los asuntos disponibles de los nuevos rechazos en el histórico estadístico.
 
 Las horas se muestran en la zona del navegador. Los tramos se alinean en UTC; los extremos del periodo se ajustan a minutos y se muestran explícitamente. El panel indica inicio de captura, última actualización, retraso, sobres incompletos, pérdidas del buzón y restauraciones. Un hueco no debe interpretarse como ausencia demostrada de actividad.
 

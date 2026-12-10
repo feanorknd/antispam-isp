@@ -1,5 +1,11 @@
 # Cambios efectuados
 
+## 2.2.4 — 2026-12-10
+
+- «Bloqueos y alertas» aparece antes de «Bloqueos, retenciones y rechazos».
+- El resumen por cuenta abarca el periodo filtrado: rechazos, asuntos, destinatarios y países distintos conocidos, y mensajes con al menos una entrega registrada en ese periodo.
+- El detalle conserva los campos del rechazo y permite filtrar por usuario y paginar de 50 en 50. Los asuntos registrados de nuevos rechazos se conservan en el histórico estadístico.
+
 ## 2.2.3 — 2026-12-10
 
 - Los rechazos del panel muestran la IP del cliente SMTP registrada por Postfix (IPv4 e IPv6).

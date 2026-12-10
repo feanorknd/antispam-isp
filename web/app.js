@@ -5,6 +5,7 @@ const number = v => new Intl.NumberFormat("es").format(v || 0);
 const date = v => new Date(v * 1000).toLocaleString("es", {dateStyle: "short", timeStyle: "short"});
 const chosen = new Map();
 let overviewAbort, usersAbort, chartEvents, searchTimer, data, offset = 0, userOffset = 0;
+let rejectionsAbort, eventsAbort, overviewParams, rejectionsOffset = 0, eventsOffset = 0, eventsUser = "", eventsHasMore = false;
 const kinds = {blocked: "Bloqueo de cuenta", unblocked: "Desbloqueo", held: "Retención", hold_ended: "Fin de retención", rejected: "Rechazo"};
 const actions = {
   "block-user": ["Bloquear cuenta", "Impide nuevos envíos externos por SMTP autenticado. Para una cuenta local, suspende nuevos envíos por sendmail/postdrop, también los locales."],
@@ -47,23 +48,92 @@ function params() {
   for (const key of ["bucket", "origin", "destination", "ignored"]) p.set(key, $(key).value);
   for (const account of chosen.keys()) p.append("user", account);
   p.set("offset", offset);
+  p.set("event_offset", eventsOffset);
+  if (eventsUser) p.set("event_user", eventsUser);
   return p;
 }
 function error(message) { $("error").textContent = message; $("error").hidden = !message; }
 async function load(reset = false) {
-  if (reset) offset = 0;
+  if (reset) {
+    offset = 0;
+    rejectionsOffset = 0;
+    eventsOffset = 0;
+  }
   if (overviewAbort) overviewAbort.abort();
+  if (rejectionsAbort) rejectionsAbort.abort();
+  if (eventsAbort) eventsAbort.abort();
+  $("rejections-previous").disabled = true;
+  $("rejections-next").disabled = true;
+  $("events-previous").disabled = true;
+  $("events-next").disabled = true;
   const controller = new AbortController();
   overviewAbort = controller;
   $("refresh").disabled = true;
   try {
-    const result = await request("overview", params(), controller.signal);
+    const query = params();
+    const result = await request("overview", query, controller.signal);
     if (controller.signal.aborted) return;
     data = result;
+    overviewParams = query;
     error(""); render(result);
+    loadRejections(rejectionsOffset);
   } catch (e) {
     if (e.name !== "AbortError") { error(e.message); $("notice").textContent = "No se ha actualizado el panel. Las cifras anteriores, si existen, conservan sus filtros anteriores."; }
   } finally { if (overviewAbort === controller) $("refresh").disabled = false; }
+}
+async function loadRejections(pageOffset) {
+  if (!overviewParams) return;
+  if (rejectionsAbort) rejectionsAbort.abort();
+  const controller = new AbortController();
+  rejectionsAbort = controller;
+  const previous = $("rejections-previous"), next = $("rejections-next"), status = $("rejections-status");
+  previous.disabled = next.disabled = true;
+  status.hidden = false;
+  status.textContent = "Cargando resumen de rechazos…";
+  const query = new URLSearchParams(overviewParams);
+  query.set("offset", pageOffset);
+  try {
+    const result = await request("rejection-summary", query, controller.signal);
+    if (controller.signal.aborted) return;
+    if (result.offset && !result.rows.length) {
+      loadRejections(0);
+      return;
+    }
+    rejectionsOffset = result.offset;
+    rejectionTable(result.rows);
+    previous.disabled = result.offset === 0;
+    next.disabled = !result.has_more;
+    status.hidden = true;
+  } catch (e) {
+    if (e.name !== "AbortError" && !controller.signal.aborted) {
+      $("rejections").replaceChildren();
+      status.textContent = e.message;
+      previous.disabled = pageOffset === 0;
+    }
+  }
+}
+async function loadEvents(pageOffset) {
+  if (!overviewParams) return;
+  if (eventsAbort) eventsAbort.abort();
+  const controller = new AbortController();
+  eventsAbort = controller;
+  $("events-previous").disabled = $("events-next").disabled = true;
+  const status = $("events-status");
+  status.hidden = false;
+  status.textContent = "Cargando detalle de eventos…";
+  const query = new URLSearchParams(overviewParams);
+  query.set("event_offset", pageOffset);
+  query.set("event_user", eventsUser);
+  try {
+    const result = await request("events", query, controller.signal);
+    if (!controller.signal.aborted) renderEventPage(result);
+  } catch (e) {
+    if (e.name !== "AbortError" && !controller.signal.aborted) {
+      status.textContent = e.message;
+      $("events-previous").disabled = eventsOffset === 0;
+      $("events-next").disabled = !eventsHasMore;
+    }
+  }
 }
 function selections() {
   $("selected-count").textContent = chosen.size ? "· " + chosen.size + " seleccionado(s)" : "· Todos";
@@ -112,10 +182,36 @@ function render(result) {
   for (const [title, amount] of cards) { const card = node("div", undefined, "card"); card.append(node("span", title), node("strong", number(amount))); $("cards").append(card); }
   chart(result);
   table(result.table);
-  eventTable(result.events);
   problemTable(result.problems);
+  if ((overviewParams.get("event_user") || "") === eventsUser && result.events_offset === eventsOffset) renderEventPage(result);
+  else loadEvents(eventsOffset);
   $("previous").disabled = result.offset === 0;
   $("next").disabled = !result.has_more;
+}
+function renderEventPage(result) {
+  if (result.events_offset && !result.events.length) {
+    loadEvents(0);
+    return;
+  }
+  eventsOffset = result.events_offset ?? 0;
+  eventsHasMore = result.events_has_more;
+  eventTable(result.events);
+  $("events-status").hidden = true;
+  $("events-previous").disabled = !eventsOffset;
+  $("events-next").disabled = !eventsHasMore;
+}
+function filterEvents(value) {
+  eventsUser = value.trim();
+  eventsOffset = 0;
+  eventsHasMore = false;
+  $("events").replaceChildren();
+  loadEvents(0);
+}
+function accountFilterButton(row) {
+  const button = node("button", row.label);
+  button.type = "button";
+  button.addEventListener("click", () => { chosen.clear(); chosen.set(row.account, row.label); selections(); syncOptions(); load(true); });
+  return button;
 }
 function table(rows) {
   const container = $("activity");
@@ -141,8 +237,7 @@ function table(rows) {
   const thead = node("thead"); thead.append(header, subhead); table.append(thead);
   const body = node("tbody");
   for (const row of rows) {
-    const tr = node("tr"), cell = node("td"), button = node("button", row.label); button.type = "button";
-    button.addEventListener("click", () => { chosen.clear(); chosen.set(row.account, row.label); selections(); syncOptions(); load(true); });
+    const tr = node("tr"), cell = node("td"), button = accountFilterButton(row);
     cell.append(button); if (row.ignored) cell.append(node("span", "ignorada", "badge"));
     if (row.blocked || row.alert) {
       button.classList.add("account-problem");
@@ -165,6 +260,33 @@ function table(rows) {
     body.append(tr);
   }
   table.append(body); container.append(table);
+}
+function rejectionTable(rows) {
+  const container = $("rejections");
+  container.replaceChildren();
+  if (!rows.length) {
+    container.append(node("p", "Sin rechazos para los filtros seleccionados.", "empty"));
+    return;
+  }
+  const table = node("table"), thead = node("thead"), header = node("tr"), body = node("tbody");
+  for (const label of ["Usuario o email", "Rechazos", "Asuntos distintos", "Destinatarios distintos", "Países distintos", "Emails entregados"]) {
+    const th = node("th", label);
+    th.scope = "col";
+    header.append(th);
+  }
+  thead.append(header);
+  for (const row of rows) {
+    const tr = node("tr"), account = node("td");
+    account.append(accountFilterButton(row));
+    if (row.ignored) account.append(node("span", "ignorada", "badge"));
+    tr.append(account);
+    for (const key of ["rejected", "subjects", "recipients", "countries", "delivered"]) {
+      tr.append(node("td", number(row[key]), "number"));
+    }
+    body.append(tr);
+  }
+  table.append(thead, body);
+  container.append(table);
 }
 function eventTable(rows) {
   $("events").replaceChildren();
@@ -424,6 +546,12 @@ $("refresh").addEventListener("click", () => { load(); users(); });
 $("apply").addEventListener("click", () => load(true));
 $("previous").addEventListener("click", () => { offset = Math.max(0, offset - 100); load(); });
 $("next").addEventListener("click", () => { offset += 100; load(); });
+$("rejections-previous").addEventListener("click", () => loadRejections(Math.max(0, rejectionsOffset - 100)));
+$("rejections-next").addEventListener("click", () => loadRejections(rejectionsOffset + 100));
+$("events-previous").addEventListener("click", () => loadEvents(Math.max(0, eventsOffset - 50)));
+$("events-next").addEventListener("click", () => loadEvents(eventsOffset + 50));
+$("events-filter").addEventListener("submit", event => { event.preventDefault(); filterEvents($("events-user").value); });
+$("events-clear").addEventListener("click", () => { $("events-user").value = ""; filterEvents(""); });
 setInterval(() => { if (!document.hidden && $("period").value !== "custom") { load(); if (!$ ("user-search").value) users(); } }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && $("period").value !== "custom") load(); });
 users(); load();

@@ -8,6 +8,8 @@ Validación de 2.0.0: ver [RELEASE_2.0.0.md](RELEASE_2.0.0.md) para histórico, 
 
 Validación de 2.2.3: `python3 tools/test_analytics.py -v` comprueba la IP en rechazos, la reutilización de IDs de cola, la lectura del histórico anterior y el funcionamiento sin lector MMDB, sin base o sin país. Se verificó la resolución con el MMDB de prueba de MaxMind y el upgrade automático desde el paquete oficial de 2.2.2 en contenedores Ubuntu 20.04 y 24.04.
 
+Validación de 2.2.4: `tools/test_analytics.py` verifica que el resumen abarque el periodo completo, separe las cuentas y aplique sus filtros, distinga los datos conocidos y cuente una sola vez cada mensaje entregado. Comprueba también que el detalle se pagina de 50 en 50, incluso con eventos que comparten fecha, y que su filtro por usuario no altera el resumen.
+
 Resultados 2.0.0: [TEST_RESULTS_2.0.0.json](TEST_RESULTS_2.0.0.json). Los once escenarios de upgrade por entorno incluyen los cinco releases 1.3.x con servicio activo/parado y la desactivación explícita de estadísticas. Las descargas se sustituyen por los assets del candidato para la matriz aislada; los validadores, configuración y CLI de los paquetes anteriores son reales. Se comprueba además el nuevo demonio y el contenido integrado del dashboard.
 
 Validación local 1.3.4 (2026-11-04): **224 pruebas: 205 correctas y 19 omitidas por requisitos del entorno**, sin fallos. Además, 18 de dominios/PSL, 11 de configuración y 9 HTTP públicas correctas. Incluye presentación de ayuda, salida sin argumentos, color y fallback, separadores de casos prácticos, inspección por nombre/UID y regresiones de distribución/upgrade con comandos simulados. Detalles: [RELEASE_1.3.4.md](RELEASE_1.3.4.md).

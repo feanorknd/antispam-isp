@@ -255,6 +255,11 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(event["rejection"], {"reason": "SPAM REJECTED", "sender": "s@test",
                                               "recipient": "r@test", "subject": "December updates",
                                               "ip": "192.0.2.1", "country": None})
+        with self.history.db:
+            self.history.db.execute("DROP TABLE rejection_envelopes")
+        # Los asuntos que aún están en el estado operativo sirven también para el resumen.
+        summary = dashboard.query(self.root, "rejection-summary", {})
+        self.assertEqual(summary["rows"][0]["subjects"], 1)
         with self.store.db:
             self.store.db.execute("DELETE FROM rejections")
         # Un histórico anterior al upgrade sigue siendo legible antes de que arranque el trabajador.
@@ -312,6 +317,80 @@ class AnalyticsTests(unittest.TestCase):
             self.assertEqual(rejection()["country"], "United States")
             reader.get.return_value = None
             self.assertIsNone(rejection()["country"])
+
+    def test_rejection_summary_counts_full_period_and_distinct_delivered_messages(self):
+        account = "user@local.test"
+        lines = message(self.now - 61)[:2] + [
+            line(self.now + 1, "smtp", "ABC123", "to=<a@remote.test>, status=sent (ok)"),
+            line(self.now + 2, "lmtp", "ABC123", "to=<b@local.test>, status=sent (ok)"),
+            line(self.now + 3, "qmgr", "ABC123", "removed"),
+        ]
+        lines += message(self.now + 4, "MAIL22")
+        lines += message(self.now + 5, "LATER1", status="deferred")[:-1]
+        lines += message(self.now + 6, "ONLYOK", account="only-delivery@local.test")
+        for i, (qid, subject, ip, recipient) in enumerate((
+                ("REJECT1", "Alpha", "8.8.8.8", "one@REMOTE.TEST"),
+                ("REJECT2", "Alpha", "8.8.4.4", "one@remote.test"),
+                ("REJECT3", "Beta", "1.1.1.1", "two@remote.test"))):
+            at = self.now + 10 + i * 2
+            lines += message(at, qid)[:1] + [
+                line(at, "cleanup", qid, f"info: header Subject: {subject} from peer[{ip}]; from=<s@test>"),
+                line(at + 1, "cleanup", qid, f"milter-reject: END-OF-MESSAGE from peer[{ip}]: 550 {'spam' * 150}; to=<{recipient}>"),
+            ]
+        lines += message(self.now + 17, "IGNORED", account="ignored@local.test")[:1] + [
+            line(self.now + 17, "cleanup", "IGNORED", "info: header Subject: Ignored subject from host[192.0.2.1]"),
+            line(self.now + 18, "cleanup", "IGNORED", "reject: DATA from unknown[192.0.2.1]: 550 spam; to=<r@test>"),
+        ]
+        lines += [line(self.now + 20, "smtpd", "NOQUEUE", "reject: RCPT from peer[8.8.8.8]: 550 spam; "
+                       f"to=<one@remote.test> helo=<peer{i}>, sasl_username={account}") for i in range(110)]
+        lines += [line(self.now + 61, "smtp", "LATER1", "to=<later@remote.test>, status=sent (ok)")]
+        self.ingest(lines)
+        with self.store.db:
+            self.store.db.execute("DELETE FROM rejections")
+            self.store.db.execute("DELETE FROM messages")
+        reader = SimpleNamespace(get=lambda ip: {
+            "country": {"iso_code": "AU" if ip == "1.1.1.1" else "US", "names": {"en": ip}}
+        })
+        module = SimpleNamespace(MODE_MEMORY=8, open_database=Mock(return_value=contextlib.nullcontext(reader)))
+        params = {"from": [str(self.now)], "to": [str(self.now + 60)]}
+        with patch.dict(sys.modules, {"maxminddb": module}):
+            summary = dashboard.query(self.root, "rejection-summary", params)
+            remote = dashboard.query(self.root, "rejection-summary", dict(params, destination=["remote"]))
+            local = dashboard.query(self.root, "rejection-summary", dict(params, destination=["local"]))
+        self.assertEqual(summary["rows"], [
+            {"account": account, "label": account, "ignored": 0, "rejected": 113, "subjects": 2,
+             "recipients": 2, "countries": 2, "delivered": 2},
+            {"account": "ignored@local.test", "label": "ignored@local.test", "ignored": 1, "rejected": 1, "subjects": 1,
+             "recipients": 1, "countries": 0, "delivered": 0},
+        ])
+        self.assertEqual((remote["rows"][0]["rejected"], remote["rows"][0]["delivered"]), (110, 2))
+        self.assertEqual(local["rows"], [])
+        self.assertFalse(summary["has_more"])
+
+    def test_event_details_paginate_50_independently_of_account_summary(self):
+        account = "user@local.test"
+        self.ingest([
+            line(self.now, "smtpd", "NOQUEUE", f"reject: RCPT from peer[192.0.2.1]: 550 spam; "
+                 f"to=<r{i}@remote.test>, sasl_username={account}")
+            for i in range(103)
+        ] + [line(self.now, "smtpd", "NOQUEUE", "reject: RCPT from peer[192.0.2.1]: 550 spam; "
+                  "to=<other@remote.test>, sasl_username=other@local.test")])
+        params = {"user": [account]}
+        first = dashboard.query(self.root, "overview", dict(params, offset=["100"]))
+        second = dashboard.query(self.root, "events", dict(params, event_offset=["50"]))
+        last = dashboard.query(self.root, "events", dict(params, event_offset=["100"]))
+        self.assertEqual([len(page["events"]) for page in (first, second, last)], [50, 50, 3])
+        self.assertEqual([page["events_has_more"] for page in (first, second, last)], [True, True, False])
+        self.assertEqual([e["rejection"]["recipient"] for page in (first, second, last) for e in page["events"]],
+                         [f"r{i}@remote.test" for i in reversed(range(103))])
+        self.assertEqual(dashboard.query(self.root, "rejection-summary", params)["rows"][0]["rejected"], 103)
+        filtered = {"event_user": ["OTHER@local"], "event_offset": ["0"]}
+        overview = dashboard.query(self.root, "overview", filtered)
+        self.assertEqual([e["account"] for e in overview["events"]], ["other@local.test"])
+        self.assertEqual(overview["totals"]["rejected"], 104)
+        self.assertEqual(len(dashboard.query(self.root, "rejection-summary", filtered)["rows"]), 2)
+        self.assertFalse(dashboard.query(self.root, "events", dict(filtered, user=[account]))["events"])
+        self.assertFalse(dashboard.query(self.root, "events", {"event_user": ["%"]})["events"])
 
     def test_admin_requires_proxy_identity_and_confirmation_and_revalidates(self):
         account, token = "user@local.test", "a" * 64

@@ -39,7 +39,6 @@
       <p id="activity-key">Estados: <span class="delivery-counts"><span class="sent">Entregados</span> | <span class="deferred">Diferidos</span> | <span class="bounced">Fallidos</span> | <span class="pending">Pendientes</span></span></p>
       <div id="activity" class="table-scroll"></div>
     </section>
-    <section class="panel"><h2>Bloqueos, retenciones y rechazos</h2><p class="muted">Últimos 100 eventos del periodo y usuarios seleccionados. Fin de retención significa que el mensaje dejó de estar en HOLD; no confirma por sí solo su entrega.</p><div id="events" class="table-scroll"></div></section>
     <section class="panel" aria-labelledby="problems-title">
       <h2 id="problems-title">Bloqueos y alertas</h2>
       <p class="muted">Estado actual de todas las cuentas con alertas, bloqueo o correo en HOLD. No depende de los filtros de estadísticas.</p>
@@ -48,6 +47,21 @@
       <h3>Qué hace cada acción</h3>
       <p>Todas las operaciones administrativas requieren confirmación y se aplican a la cuenta indicada. Ver retenidos solo consulta el detalle.</p>
       <dl id="actions-help"></dl>
+    </section>
+    <section class="panel" aria-labelledby="events-title">
+      <h2 id="events-title">Bloqueos, retenciones y rechazos</h2>
+      <div class="section-heading"><h3>Rechazos por usuario</h3><div><button id="rejections-previous" type="button" disabled>Anterior</button><button id="rejections-next" type="button" disabled>Siguiente</button></div></div>
+      <p class="muted">Solo cuentas con rechazos en el periodo filtrado. Se cuentan los asuntos, destinatarios y países conocidos. Un mensaje entregado cuenta una vez si el siguiente transporte lo aceptó para al menos un destinatario en el periodo.</p>
+      <p id="rejections-status" class="muted" role="status" hidden></p>
+      <div id="rejections" class="table-scroll"></div>
+      <div class="section-heading"><h3>Detalle de eventos</h3><div><button id="events-previous" type="button" disabled>Anterior</button><button id="events-next" type="button" disabled>Siguiente</button></div></div>
+      <p class="muted">Hasta 50 eventos por página, del más reciente al más antiguo. Fin de retención significa que el mensaje dejó de estar en HOLD; no confirma por sí solo su entrega.</p>
+      <form id="events-filter" class="section-heading">
+        <label>Usuario o email del detalle<input id="events-user" type="search" maxlength="320" placeholder="Email, usuario o local:UID"></label>
+        <div><button type="submit">Filtrar detalle</button> <button id="events-clear" type="button">Quitar filtro</button></div>
+      </form>
+      <p id="events-status" class="muted" role="status" hidden></p>
+      <div id="events" class="table-scroll"></div>
     </section>
     <footer>Sin recursos externos · <span id="timezone"></span> · Refresco cada 60 segundos mientras la pestaña esté visible</footer>
   </main>
