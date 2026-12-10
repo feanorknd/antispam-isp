@@ -175,9 +175,11 @@ function eventTable(rows) {
   for (const row of rows) {
     const tr = node("tr"), detail = node("td", undefined, "detail");
     if (row.rejection) {
-      const {reason, sender, recipient, subject} = row.rejection;
-      for (const [label, value] of [["Motivo", reason], ["Remitente", mailAddress(sender)],
-        ["Destinatario", mailAddress(recipient)], ["Asunto", subject ?? "<not logged>"]]) {
+      const {reason, sender, recipient, subject, ip, country} = row.rejection;
+      const fields = [["Motivo", reason], ["Remitente", mailAddress(sender)],
+        ["Destinatario", mailAddress(recipient)], ["Asunto", subject ?? "<not logged>"]];
+      if (ip) fields.push(["IP", country ? `${ip} (${country})` : ip]);
+      for (const [label, value] of fields) {
         const field = node("div"); field.append(node("strong", label + ": "), value || "—"); detail.append(field);
       }
       detail.title = row.detail;

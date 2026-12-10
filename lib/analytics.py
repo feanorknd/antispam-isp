@@ -1,6 +1,7 @@
 """Histórico incremental aislado del monitor. Python 3.8+, sin dependencias externas."""
 import contextlib
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,9 @@ import time
 DAY = 86400
 RETENTION = 60 * DAY
 MAX_BATCH = 128 * 1024
+REJECTION_PREFIXES = ("reject:", "milter-reject:", "milter-discard:", "discard:")
+REJECTION_PEER = re.compile(r"(?:milter-)?(?:reject|discard): [A-Z][A-Z0-9-]* from [^\s\[\]]*\[([^\]\s]+)\](?::[0-9]+)?: ")
+CLIENT_PEER = re.compile(r"client=[^\s\[\]]*\[([^\]\s]+)\](?::[0-9]+)?(?:, |$)")
 OUTBOX = """
 CREATE TABLE IF NOT EXISTS stats_outbox (
  id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE,
@@ -50,10 +54,30 @@ CREATE TABLE IF NOT EXISTS events (
  kind TEXT NOT NULL,qid TEXT NOT NULL DEFAULT '',destination TEXT NOT NULL DEFAULT 'unknown',
  detail TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS events_time ON events(at,account);
+CREATE TABLE IF NOT EXISTS rejection_clients (
+ event_id TEXT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,ip TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS smtp_clients (
+ mid TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,ip TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS active (
  kind TEXT NOT NULL,identity TEXT NOT NULL,account TEXT NOT NULL,PRIMARY KEY(kind,identity));
 PRAGMA user_version=1;
 """
+
+
+def normalized_ip(value):
+    if not value or "%" in value:
+        return None
+    try:
+        address = ipaddress.ip_address(value[5:] if value[:5].lower() == "ipv6:" else value)
+    except ValueError:
+        return None
+    return str(address)
+
+
+def rejection_ip(text):
+    # El campo del cliente en el prefijo SMTP es de Postfix; el motivo y el sobre pueden contener texto del usuario.
+    match = REJECTION_PEER.match(text)
+    return normalized_ip(match[1]) if match else None
 
 
 def private(path, directory=False):
@@ -131,10 +155,19 @@ class Capture:
         elif (auth or pickup) and qid in self.unmonitored:
             self.unmonitored.discard(qid)
             self.store.db.execute("DELETE FROM stats_unmonitored WHERE qid=?", (qid,))
-        if qid in self.unmonitored or qid == "NOQUEUE" or text.startswith(("reject:", "milter-reject:", "milter-discard:", "discard:")):
+        rejected = text.startswith(REJECTION_PREFIXES)
+        if qid in self.unmonitored or qid == "NOQUEUE" or rejected:
             if len(text) > 8192:
                 self.dropped += 1
-            self.add(["log", when, service, qid, text[:8192]])
+            recorded = text[:8192]
+            self.add(["log", when, service, qid, recorded])
+            if rejected and service == "cleanup" and qid != "NOQUEUE" and qid not in self.unmonitored and not rejection_ip(text):
+                message = self.store.active(qid)
+                if message and message["created"] <= when:
+                    ip = normalized_ip(message["ip"])
+                    if ip:
+                        # Un trabajador anterior puede ignorar esta extensión y consumir el lote.
+                        self.add(["rejection-client", when, digest(when, service, qid, recorded), message["account"], ip])
         if service in ("qmgr", "postsuper") and text == "removed" and qid in self.unmonitored:
             self.unmonitored.discard(qid)
             self.store.db.execute("DELETE FROM stats_unmonitored WHERE qid=?", (qid,))
@@ -303,10 +336,12 @@ class History:
                         "ON CONFLICT(account) DO UPDATE SET last_seen=MAX(last_seen,excluded.last_seen),ignored=excluded.ignored",
                         (account, "local" if local else "smtp", label, int(account in self.settings.get("ignore", [])), at))
 
-    def event(self, identity, at, account, kind, qid="", destination="unknown", detail=""):
+    def event(self, identity, at, account, kind, qid="", destination="unknown", detail="", client_ip=None):
         self.user(account, at)
         self.db.execute("INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?)",
                         (identity, at, account, kind, qid, destination, detail[:500]))
+        if client_ip:
+            self.db.execute("INSERT OR IGNORE INTO rejection_clients VALUES (?,?)", (identity, client_ip))
 
     def current(self, qid):
         return self.db.execute("SELECT * FROM messages WHERE qid=? ORDER BY created DESC,rowid DESC LIMIT 1", (qid,)).fetchone()
@@ -356,7 +391,7 @@ class History:
             if auth and "reject:" in text and not auth[1].casefold().startswith("local:"):
                 address = re.search(r"to=<(.*?)>", text)
                 dest = self.destination(address[1]) if address else "unknown"
-                self.event(identity, at, auth[1].casefold(), "rejected", destination=dest, detail=text)
+                self.event(identity, at, auth[1].casefold(), "rejected", destination=dest, detail=text, client_ip=rejection_ip(text))
             return
         if (auth and text.startswith("client=")) or pickup:
             account = "local:" + str(int(pickup[1])) if pickup else auth[1].casefold()
@@ -365,8 +400,18 @@ class History:
             self.user(account, at)
             self.db.execute("INSERT OR IGNORE INTO messages(id,qid,account,created,sender) VALUES (?,?,?,?,?)",
                             (identity, qid, account, at, pickup[2] if pickup else None))
+            peer = CLIENT_PEER.match(text) if auth else None
+            ip = normalized_ip(peer[1]) if peer else None
+            if ip:
+                self.db.execute("INSERT OR IGNORE INTO smtp_clients VALUES (?,?)", (identity, ip))
             return
-        m = self.current(qid)
+        rejected = service == "cleanup" and text.startswith(REJECTION_PREFIXES)
+        if rejected:
+            # La sincronización SQL puede haber importado una reutilización posterior del ID.
+            m = self.db.execute("SELECT * FROM messages WHERE qid=? AND created<=? "
+                                "ORDER BY created DESC,rowid DESC LIMIT 1", (qid, at)).fetchone()
+        else:
+            m = self.current(qid)
         if not m or (service == "postsuper" and at < m["created"]):
             return
         mid, account = m["id"], m["account"]
@@ -382,9 +427,13 @@ class History:
                     self.db.execute("UPDATE messages SET accepted=COALESCE(accepted,?),sender=?,expected=? WHERE id=?",
                                     (at, found[1], int(found[2]), mid))
         elif service == "cleanup":
-            if text.startswith(("reject:", "milter-reject:", "milter-discard:", "discard:")):
+            if rejected:
                 self.db.execute("UPDATE messages SET rejected=1 WHERE id=?", (mid,))
-                self.event(identity, at, account, "rejected", qid, detail=text)
+                ip = rejection_ip(text)
+                if not ip:
+                    peer = self.db.execute("SELECT ip FROM smtp_clients WHERE mid=?", (mid,)).fetchone()
+                    ip = peer["ip"] if peer else None
+                self.event(identity, at, account, "rejected", qid, detail=text, client_ip=ip)
         else:
             found = re.search(r"^to=<(.*?)>.*?status=(sent|deferred|bounced|expired)", text)
             if found:
@@ -446,6 +495,11 @@ class History:
                     continue
                 if record[0] == "log":
                     self.log(*record[1:])
+                elif record[0] == "rejection-client":
+                    _, _, event_id, account, ip = record
+                    self.db.execute("INSERT OR IGNORE INTO rejection_clients "
+                                    "SELECT id,? FROM events WHERE id=? AND account=? AND kind='rejected'",
+                                    (ip, event_id, account))
                 elif record[0] == "recipient":
                     _, at, qid, created, accepted, account, address, external = record
                     m = self.current(qid)

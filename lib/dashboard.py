@@ -1,6 +1,7 @@
 """API de solo lectura y recursos locales del dashboard, independiente del prefijo del proxy."""
 import contextlib
 import hmac
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ import analytics
 
 SLOTS = threading.BoundedSemaphore(2)
 ADMIN_SLOT = threading.BoundedSemaphore(1)
+GEOIP_COUNTRY_DB = "/etc/nginx/geo/GeoLite2-Country.mmdb"
 OPERATIONS = {
     "block-user": "Bloquear cuenta", "unblock": "Desbloquear cuenta", "ack": "Cerrar alerta",
     "release-held": "Liberar retenidos", "resolve-user": "Resolver como falso positivo",
@@ -109,8 +111,12 @@ def overview(db, filters):
     if f.destination != "all":
         timeline_where += " AND (e.kind IN ('blocked','unblocked') OR e.destination=?)"
         timeline_args.append(f.destination)
+    has_clients = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rejection_clients'").fetchone()
+    clients_column, clients_join = (
+        ("c.ip", " LEFT JOIN rejection_clients c ON c.event_id=e.id") if has_clients else ("NULL", ""))
     timeline = [dict(r) for r in db.execute(
-        "SELECT e.at,e.account,u.label,e.kind,e.qid,e.detail,e.destination FROM events e JOIN users u ON u.account=e.account WHERE " +
+        "SELECT e.at,e.account,u.label,e.kind,e.qid,e.detail,e.destination," + clients_column +
+        " AS client_ip FROM events e JOIN users u ON u.account=e.account" + clients_join + " WHERE " +
         timeline_where + " AND e.kind!='sent' ORDER BY e.at DESC,e.rowid DESC LIMIT 100", timeline_args)]
     markers = [dict(r) for r in db.execute(
         "SELECT e.at,e.kind,u.label FROM events e JOIN users u ON u.account=e.account WHERE " +
@@ -170,8 +176,9 @@ def operational_db(directory):
         yield db
 
 
-def rejection_details(events, db=None):
+def rejection_details(events):
     for event in events:
+        client_ip = event.pop("client_ip")
         if event["kind"] != "rejected":
             continue
         detail = event["detail"]
@@ -180,17 +187,60 @@ def rejection_details(events, db=None):
         reason = "SPAM REJECTED" if "spam message rejected" in reason.casefold() else reason
         envelope = {key: re.search(r"(?:^|[; ])" + key + r"=<([^>]*)>", detail) for key in ("from", "to")}
         event["rejection"] = {"reason": reason, "sender": envelope["from"][1] if envelope["from"] else None,
-                              "recipient": envelope["to"][1] if envelope["to"] else None, "subject": None}
-        if db is None or not event["qid"] or event["qid"] == "NOQUEUE":
+                              "recipient": envelope["to"][1] if envelope["to"] else None, "subject": None,
+                              "ip": client_ip or analytics.rejection_ip(detail), "country": None}
+
+
+def queued_rejection_details(events, db):
+    for event in events:
+        rejection = event.get("rejection")
+        if rejection is None or not event["qid"] or event["qid"] == "NOQUEUE":
             continue
         # Exigir también el rechazo operativo exacto: el ID de Postfix puede reutilizarse.
+        detail = event["detail"]
         match = db.execute(
-            "SELECT m.account,m.subject FROM messages m WHERE m.qid=? AND m.created<=? "
+            "SELECT m.id,m.created,m.account,m.subject,m.ip FROM messages m WHERE m.qid=? AND m.created<=? "
             "AND EXISTS(SELECT 1 FROM rejections r WHERE r.qid=m.qid AND r.account=? AND r.at=? "
             "AND substr(rtrim(r.log_line,char(13,10)),-length(?))=?) ORDER BY m.created DESC,m.id DESC LIMIT 1",
             (event["qid"], event["at"], event["account"], event["at"], detail, detail)).fetchone()
         if match and match["account"] == event["account"]:
-            event["rejection"]["subject"] = match["subject"]
+            rejection["subject"] = match["subject"]
+            if not rejection["ip"]:
+                # Sin mayor precisión temporal, una cola reutilizada en ese mismo segundo es ambigua.
+                ambiguous = match["created"] == event["at"] and db.execute(
+                    "SELECT 1 FROM messages WHERE qid=? AND id<? LIMIT 1", (event["qid"], match["id"])).fetchone()
+                if not ambiguous:
+                    rejection["ip"] = analytics.normalized_ip(match["ip"])
+
+
+def rejection_countries(events):
+    by_ip = {}
+    for event in events:
+        rejection = event.get("rejection")
+        if rejection and rejection["ip"]:
+            address = ipaddress.ip_address(rejection["ip"])
+            address = getattr(address, "ipv4_mapped", None) or address
+            if address.is_global and not address.is_multicast:
+                by_ip.setdefault(str(address), []).append(rejection)
+    if not by_ip:
+        return
+    try:
+        import maxminddb
+    except (ImportError, OSError):
+        return
+    try:
+        # Leer una copia para no mapear un fichero que el actualizador podría estar reemplazando.
+        with maxminddb.open_database(GEOIP_COUNTRY_DB, mode=maxminddb.MODE_MEMORY) as reader:
+            for ip, rejections in by_ip.items():
+                record = reader.get(ip) or {}
+                names = record.get("country", {}).get("names", {})
+                country = names.get("es") or names.get("en")
+                if isinstance(country, str) and country:
+                    for rejection in rejections:
+                        rejection["country"] = country
+    except Exception:
+        # La base y su lector son opcionales: la IP ya está en la respuesta.
+        pass
 
 
 def account_states(db, account=None):
@@ -288,7 +338,7 @@ def query(directory, endpoint, params, operator=False):
                          "revision": state["revision"] if operator else None, "actions": state["actions"] if operator else []}
                         for account, state in accounts.items()
                         for label in [db.execute("SELECT label FROM users WHERE account=?", (account,)).fetchone()]]
-                    rejection_details(result["events"], source)
+                    queued_rejection_details(result["events"], source)
             except (OSError, sqlite3.Error, ValueError):
                 pass  # El histórico sigue disponible si el estado operativo está temporalmente inaccesible.
         else:
@@ -299,7 +349,9 @@ def query(directory, endpoint, params, operator=False):
             result["worker"] = json.loads((Path(directory) / "analytics-status.json").read_text())
         except (OSError, ValueError):
             result["worker"] = {"ok": False, "error": "Trabajador aún no disponible"}
-        return result
+    if endpoint == "overview":
+        rejection_countries(result["events"])
+    return result
 
 
 def operator_name(handler, directory):

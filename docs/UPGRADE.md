@@ -2,18 +2,18 @@
 
 Repositorio público: **https://github.com/feanorknd/antispam-isp**.
 
-> **2.2.2 estable:** actualización automática con el timer habilitado; también admite `--upgrade` manual. Para habilitar las operaciones web, consulte [la configuración del dashboard](DASHBOARD.md#autorizar-acciones-web-desde-nginx-220).
+> **2.2.3 estable:** actualización automática con el timer habilitado; también admite `--upgrade` manual. Para habilitar las operaciones web, consulte [la configuración del dashboard](DASHBOARD.md#autorizar-acciones-web-desde-nginx-220).
 
-## Instalación nueva desde el release 2.2.2
+## Instalación nueva desde el release 2.2.3
 
 En un servidor Debian/Ubuntu con Postfix/ISPConfig configurados:
 
 ```bash
-curl -fLO https://github.com/feanorknd/antispam-isp/releases/download/v2.2.2/outbound-spam-2.2.2.tar.gz
-curl -fLO https://github.com/feanorknd/antispam-isp/releases/download/v2.2.2/SHA256SUMS
+curl -fLO https://github.com/feanorknd/antispam-isp/releases/download/v2.2.3/outbound-spam-2.2.3.tar.gz
+curl -fLO https://github.com/feanorknd/antispam-isp/releases/download/v2.2.3/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf outbound-spam-2.2.2.tar.gz
-sudo ./outbound-spam-2.2.2/install.sh --install-deps
+tar -xzf outbound-spam-2.2.3.tar.gz
+sudo ./outbound-spam-2.2.3/install.sh --install-deps
 ```
 
 `--install-deps` solicita a apt **únicamente `postfix-sqlite`**, sin paquetes recomendados. Python 3.8+ y Postfix deben estar instalados previamente; las demás herramientas utilizadas por las funciones que se activen se preparan fuera del instalador. Omitir la opción si el módulo ya está presente. El instalador no configura un servidor ISPConfig desde cero ni sustituye la configuración del MTA.
@@ -35,6 +35,12 @@ systemctl status outbound-spam.service
 **`--install-postfix-guard` instala/configura tanto el guard SMTP AUTH como la ACL local de sendmail/postdrop si `monitor_local=true` (valor predeterminado). No hay que ejecutar `--install-local-guard` aparte.** Usar este último solo para instalar la protección local por separado. Con `monitor_local=false`, `--install-postfix-guard` instala únicamente el guard SMTP. Los bloqueos automáticos dependen del monitor y de las acciones `block_smtp`/`block_local` elegidas en la configuración.
 
 El paquete incluye el instalador, los dos scripts, todos los módulos Python/Bash, ejemplo de configuración, manifiesto con hashes y documentación. No incluye pruebas, logs, bases de datos ni copias de servidores.
+
+## País opcional en los rechazos SMTP
+
+El panel muestra la IP del cliente que vio Postfix, también en rechazos anteriores si todavía se puede recuperar de su detalle o de la cola asociada. Si había un relay SMTP, la IP puede ser la de ese relay.
+
+Para añadir el país, el panel consulta `/etc/nginx/geo/GeoLite2-Country.mmdb` en el servidor, con el módulo opcional `maxminddb` (`sudo apt install python3-maxminddb` en Debian/Ubuntu). El archivo debe ser legible por el servicio. Se muestra el nombre en español si está disponible. Si falta el módulo o la base, la consulta falla o la IP no tiene país, el panel muestra solo la IP. No se envían consultas a servicios externos.
 
 ## Actualizar un servidor instalado
 

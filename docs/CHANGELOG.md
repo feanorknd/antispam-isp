@@ -1,5 +1,10 @@
 # Cambios efectuados
 
+## 2.2.3 — 2026-12-10
+
+- Los rechazos del panel muestran la IP del cliente SMTP registrada por Postfix (IPv4 e IPv6).
+- Si se puede consultar `GeoLite2-Country.mmdb` localmente, se añade el país entre paréntesis. El lector y la base son opcionales; sin resultado se muestra solo la IP.
+
 ## 2.2.2 — 2026-12-04
 
 - Muestra las acciones disponibles de cada cuenta como botones iguales en vertical, sin desplegable.

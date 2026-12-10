@@ -11,7 +11,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -253,11 +253,65 @@ class AnalyticsTests(unittest.TestCase):
         result = dashboard.query(self.root, "overview", {})
         event = next(e for e in result["events"] if e["kind"] == "rejected")
         self.assertEqual(event["rejection"], {"reason": "SPAM REJECTED", "sender": "s@test",
-                                             "recipient": "r@test", "subject": "December updates"})
+                                              "recipient": "r@test", "subject": "December updates",
+                                              "ip": "192.0.2.1", "country": None})
         with self.store.db:
             self.store.db.execute("DELETE FROM rejections")
+        # Un histórico anterior al upgrade sigue siendo legible antes de que arranque el trabajador.
+        with self.history.db:
+            self.history.db.execute("DROP TABLE rejection_clients")
         result = dashboard.query(self.root, "overview", {})
-        self.assertIsNone(next(e for e in result["events"] if e["kind"] == "rejected")["rejection"]["subject"])
+        rejection = next(e for e in result["events"] if e["kind"] == "rejected")["rejection"]
+        self.assertIsNone(rejection["subject"])
+        self.assertEqual(rejection["ip"], "192.0.2.1")
+
+    def test_rejection_queue_ip_survives_after_operational_state_expires(self):
+        detail = "milter-reject: END-OF-MESSAGE from unknown: 550 blocked by [198.51.100.40]; from=<s@test> to=<r@test>"
+        self.ingest(message(self.now)[:1] + [
+            line(self.now + 1, "cleanup", "ABC123", detail),
+            line(self.now + 2, "smtpd", "ABC123", "client=host[192.0.2.50], sasl_username=user@local.test"),
+            line(self.now + 3, "smtpd", "DEF456", "client=host[2001:0db8::23], sasl_username=ignored@local.test"),
+            line(self.now + 4, "cleanup", "DEF456", detail),
+        ])
+        with self.history.db:
+            self.history.db.execute("DELETE FROM rejection_clients WHERE ip='192.0.2.1'")
+        result = dashboard.query(self.root, "overview", {})
+        self.assertEqual(next(e for e in result["events"] if e["qid"] == "ABC123")["rejection"]["ip"], "192.0.2.1")
+        self.ingest(message(self.now + 10, qid="BCA456")[:1] + [
+            line(self.now + 11, "cleanup", "BCA456", detail),
+        ])
+        with self.store.db:
+            self.store.db.execute("DELETE FROM rejections")
+            self.store.db.execute("DELETE FROM messages")
+        result = dashboard.query(self.root, "overview", {})
+        ips = {e["qid"]: e["rejection"]["ip"] for e in result["events"] if e["kind"] == "rejected"}
+        self.assertEqual(ips, {"ABC123": None, "BCA456": "192.0.2.1", "DEF456": "2001:db8::23"})
+
+    def test_noqueue_client_ip_and_optional_country(self):
+        self.ingest([
+            line(self.now, "smtpd", "NOQUEUE", "reject: RCPT from unknown[::ffff:8.8.8.8]: 550 blocked; "
+                 "from=<s@test> to=<r@test>, sasl_username=user@local.test"),
+        ])
+        def rejection():
+            return dashboard.query(self.root, "overview", {})["events"][0]["rejection"]
+
+        with patch.dict(sys.modules, {"maxminddb": None}):
+            result = rejection()
+            self.assertEqual((result["ip"], result["country"]), ("::ffff:808:808", None))
+        for error in (FileNotFoundError(), PermissionError(), ValueError("invalid MMDB")):
+            module = SimpleNamespace(MODE_MEMORY=8, open_database=Mock(side_effect=error))
+            with patch.dict(sys.modules, {"maxminddb": module}):
+                self.assertIsNone(rejection()["country"])
+        reader = SimpleNamespace(get=Mock(return_value={"country": {"names": {"es": "Estados Unidos", "en": "United States"}}}))
+        module = SimpleNamespace(MODE_MEMORY=8, open_database=Mock(return_value=contextlib.nullcontext(reader)))
+        with patch.dict(sys.modules, {"maxminddb": module}):
+            self.assertEqual(rejection()["country"], "Estados Unidos")
+            module.open_database.assert_called_once_with(dashboard.GEOIP_COUNTRY_DB, mode=module.MODE_MEMORY)
+            reader.get.assert_called_once_with("8.8.8.8")
+            reader.get.return_value = {"country": {"names": {"en": "United States"}}}
+            self.assertEqual(rejection()["country"], "United States")
+            reader.get.return_value = None
+            self.assertIsNone(rejection()["country"])
 
     def test_admin_requires_proxy_identity_and_confirmation_and_revalidates(self):
         account, token = "user@local.test", "a" * 64
