@@ -2,18 +2,18 @@
 
 Repositorio público: **https://github.com/feanorknd/antispam-isp**.
 
-> **2.2.4 estable:** actualización automática con el timer habilitado; también admite `--upgrade` manual. Para habilitar las operaciones web, consulte [la configuración del dashboard](DASHBOARD.md#autorizar-acciones-web-desde-nginx-220).
+> **2.2.5 estable:** actualización automática con el timer habilitado; también admite `--upgrade` manual. Para habilitar las operaciones web, consulte [la configuración del dashboard](DASHBOARD.md#autorizar-acciones-web-desde-nginx-220).
 
-## Instalación nueva desde el release 2.2.4
+## Instalación nueva desde el release 2.2.5
 
 En un servidor Debian/Ubuntu con Postfix/ISPConfig configurados:
 
 ```bash
-curl -fLO https://github.com/feanorknd/antispam-isp/releases/download/v2.2.4/outbound-spam-2.2.4.tar.gz
-curl -fLO https://github.com/feanorknd/antispam-isp/releases/download/v2.2.4/SHA256SUMS
+curl -fLO https://github.com/feanorknd/antispam-isp/releases/download/v2.2.5/outbound-spam-2.2.5.tar.gz
+curl -fLO https://github.com/feanorknd/antispam-isp/releases/download/v2.2.5/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf outbound-spam-2.2.4.tar.gz
-sudo ./outbound-spam-2.2.4/install.sh --install-deps
+tar -xzf outbound-spam-2.2.5.tar.gz
+sudo ./outbound-spam-2.2.5/install.sh --install-deps
 ```
 
 `--install-deps` solicita a apt **únicamente `postfix-sqlite`**, sin paquetes recomendados. Python 3.8+ y Postfix deben estar instalados previamente; las demás herramientas utilizadas por las funciones que se activen se preparan fuera del instalador. Omitir la opción si el módulo ya está presente. El instalador no configura un servidor ISPConfig desde cero ni sustituye la configuración del MTA.

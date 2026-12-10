@@ -367,30 +367,44 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(local["rows"], [])
         self.assertFalse(summary["has_more"])
 
-    def test_event_details_paginate_50_independently_of_account_summary(self):
+    def test_event_detail_page_sizes_and_totals_with_local_user_filters(self):
         account = "user@local.test"
         self.ingest([
             line(self.now, "smtpd", "NOQUEUE", f"reject: RCPT from peer[192.0.2.1]: 550 spam; "
                  f"to=<r{i}@remote.test>, sasl_username={account}")
             for i in range(103)
         ] + [line(self.now, "smtpd", "NOQUEUE", "reject: RCPT from peer[192.0.2.1]: 550 spam; "
-                  "to=<other@remote.test>, sasl_username=other@local.test")])
+                  f"to=<other@remote.test>, sasl_username={other}")
+             for other in ("other@local.test", "other@local.test.extra")])
+        with self.history.db:
+            self.history.event("hold", self.now, "other@local.test", "held")
         params = {"user": [account]}
-        first = dashboard.query(self.root, "overview", dict(params, offset=["100"]))
-        second = dashboard.query(self.root, "events", dict(params, event_offset=["50"]))
-        last = dashboard.query(self.root, "events", dict(params, event_offset=["100"]))
+        default = dashboard.query(self.root, "overview", dict(params, offset=["100"]))
+        self.assertEqual((default["events_limit"], len(default["events"]), default["events_total"]), (25, 25, 103))
+        first = dashboard.query(self.root, "events", dict(params, event_limit=["50"]))
+        second = dashboard.query(self.root, "events", dict(params, event_limit=["50"], event_offset=["50"]))
+        last = dashboard.query(self.root, "events", dict(params, event_limit=["50"], event_offset=["150"]))
         self.assertEqual([len(page["events"]) for page in (first, second, last)], [50, 50, 3])
         self.assertEqual([page["events_has_more"] for page in (first, second, last)], [True, True, False])
+        self.assertEqual(last["events_offset"], 100)
         self.assertEqual([e["rejection"]["recipient"] for page in (first, second, last) for e in page["events"]],
                          [f"r{i}@remote.test" for i in reversed(range(103))])
+        largest = dashboard.query(self.root, "events", dict(params, event_limit=["100"]))
+        self.assertEqual(len(largest["events"]), 100)
         self.assertEqual(dashboard.query(self.root, "rejection-summary", params)["rows"][0]["rejected"], 103)
-        filtered = {"event_user": ["OTHER@local"], "event_offset": ["0"]}
+        filtered = {"event_user": ["OTHER@local"], "event_offset": ["25"]}
         overview = dashboard.query(self.root, "overview", filtered)
-        self.assertEqual([e["account"] for e in overview["events"]], ["other@local.test"])
-        self.assertEqual(overview["totals"]["rejected"], 104)
-        self.assertEqual(len(dashboard.query(self.root, "rejection-summary", filtered)["rows"]), 2)
-        self.assertFalse(dashboard.query(self.root, "events", dict(filtered, user=[account]))["events"])
+        self.assertEqual((overview["events_offset"], overview["events_total"], overview["events_rejected"]), (0, 3, 2))
+        self.assertEqual(overview["totals"]["rejected"], 105)
+        exact = dict(filtered, event_account=["other@local.test"])
+        detail = dashboard.query(self.root, "events", exact)
+        self.assertEqual((detail["events_total"], detail["events_rejected"]), (2, 1))
+        self.assertEqual({e["account"] for e in detail["events"]}, {"other@local.test"})
+        self.assertEqual(len(dashboard.query(self.root, "rejection-summary", exact)["rows"]), 3)
+        self.assertFalse(dashboard.query(self.root, "events", dict(exact, user=[account]))["events"])
         self.assertFalse(dashboard.query(self.root, "events", {"event_user": ["%"]})["events"])
+        with self.assertRaises(ValueError):
+            dashboard.query(self.root, "events", {"event_limit": ["26"]})
 
     def test_admin_requires_proxy_identity_and_confirmation_and_revalidates(self):
         account, token = "user@local.test", "a" * 64

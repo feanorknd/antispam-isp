@@ -25,3 +25,13 @@ button.account-problem{background:color-mix(in srgb,var(--red) 15%,var(--panel))
 #actions-help dt{font-weight:700;margin-top:8px}
 #actions-help dd{margin-left:0;color:var(--muted)}
 #problems caption{text-align:left;font-weight:700;padding:5px 12px}
+
+.event-filter { max-width: 34rem; }
+.event-controls { display: flex; align-items: center; gap: 6px; }
+.event-controls input { flex: 1; }
+.event-controls button { flex-shrink: 0; }
+.event-pagination { margin: 12px 0; align-items: end; }
+#events-clear { color: var(--red); font-size: 1.15em; line-height: 1; }
+#events-page { min-width: 7em; text-align: center; }
+#events-detail-title { margin-bottom: 4px; }
+#events-total { margin-top: 0; font-weight: 700; }

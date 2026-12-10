@@ -54,12 +54,27 @@
       <p class="muted">Solo cuentas con rechazos en el periodo filtrado. Se cuentan los asuntos, destinatarios y países conocidos. Un mensaje entregado cuenta una vez si el siguiente transporte lo aceptó para al menos un destinatario en el periodo.</p>
       <p id="rejections-status" class="muted" role="status" hidden></p>
       <div id="rejections" class="table-scroll"></div>
-      <div class="section-heading"><h3>Detalle de eventos</h3><div><button id="events-previous" type="button" disabled>Anterior</button><button id="events-next" type="button" disabled>Siguiente</button></div></div>
-      <p class="muted">Hasta 50 eventos por página, del más reciente al más antiguo. Fin de retención significa que el mensaje dejó de estar en HOLD; no confirma por sí solo su entrega.</p>
-      <form id="events-filter" class="section-heading">
-        <label>Usuario o email del detalle<input id="events-user" type="search" maxlength="320" placeholder="Email, usuario o local:UID"></label>
-        <div><button type="submit">Filtrar detalle</button> <button id="events-clear" type="button">Quitar filtro</button></div>
+      <h3 id="events-detail-title">Detalle de eventos</h3>
+      <p id="events-total" aria-live="polite"></p>
+      <p class="muted">Del evento más reciente al más antiguo. Fin de retención significa que el mensaje dejó de estar en HOLD; no confirma por sí solo su entrega.</p>
+      <form id="events-filter" class="event-filter">
+        <label for="events-user">Usuario o email del detalle</label>
+        <div class="event-controls">
+          <input id="events-user" type="text" maxlength="320" placeholder="Email, usuario o local:UID">
+          <button type="submit">Filtrar</button>
+          <button id="events-clear" type="button" aria-label="Quitar filtro" title="Quitar filtro">×</button>
+        </div>
       </form>
+      <div class="section-heading event-pagination">
+        <label>Eventos por página<select id="events-limit"><option selected value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+        <nav class="event-controls" aria-label="Paginación del detalle de eventos">
+          <button id="events-first" type="button" aria-label="Primera página" title="Primera página" disabled>|‹</button>
+          <button id="events-previous" type="button" aria-label="Página anterior" title="Página anterior" disabled>«</button>
+          <span id="events-page" aria-live="polite"></span>
+          <button id="events-next" type="button" aria-label="Página siguiente" title="Página siguiente" disabled>»</button>
+          <button id="events-last" type="button" aria-label="Última página" title="Última página" disabled>›|</button>
+        </nav>
+      </div>
       <p id="events-status" class="muted" role="status" hidden></p>
       <div id="events" class="table-scroll"></div>
     </section>

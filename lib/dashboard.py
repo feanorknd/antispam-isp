@@ -17,6 +17,7 @@ import analytics
 SLOTS = threading.BoundedSemaphore(2)
 ADMIN_SLOT = threading.BoundedSemaphore(1)
 GEOIP_COUNTRY_DB = "/etc/nginx/geo/GeoLite2-Country.mmdb"
+EVENT_PAGE_SIZES = (25, 50, 100)
 OPERATIONS = {
     "block-user": "Bloquear cuenta", "unblock": "Desbloquear cuenta", "ack": "Cerrar alerta",
     "release-held": "Liberar retenidos", "resolve-user": "Resolver como falso positivo",
@@ -58,10 +59,12 @@ class Filters:
             raise ValueError("Filtro no válido")
         self.offset = int(query.get("offset", [0])[0])
         self.event_offset = int(query.get("event_offset", [0])[0])
-        if not (0 <= self.offset <= 1000000 and 0 <= self.event_offset <= 1000000):
+        self.event_limit = int(query.get("event_limit", [EVENT_PAGE_SIZES[0]])[0])
+        if not 0 <= self.offset <= 1000000 or self.event_offset < 0 or self.event_limit not in EVENT_PAGE_SIZES:
             raise ValueError("Paginación no válida")
         self.event_user = query.get("event_user", [""])[0].strip()
-        if len(self.event_user) > 320:
+        self.event_account = query.get("event_account", [""])[0]
+        if len(self.event_user) > 320 or len(self.event_account) > 320:
             raise ValueError("Filtro de usuario del detalle no válido")
 
     def users(self):
@@ -110,16 +113,25 @@ def rejection_columns(db):
 
 def event_page(db, filters):
     where, args = filters.timeline()
-    if filters.event_user:
+    if filters.event_account:
+        where += " AND e.account=?"
+        args.append(filters.event_account)
+    elif filters.event_user:
         where += " AND (instr(lower(u.account),lower(?))>0 OR instr(lower(u.label),lower(?))>0)"
         args += [filters.event_user, filters.event_user]
+    where += " AND e.kind!='sent'"
+    source = " FROM events e JOIN users u ON u.account=e.account"
+    total, rejected = db.execute(
+        "SELECT COUNT(*),COUNT(CASE WHEN e.kind='rejected' THEN 1 END)" + source + " WHERE " + where, args).fetchone()
+    limit = filters.event_limit
+    last_offset = ((total - 1) // limit) * limit if total else 0
+    offset = min(filters.event_offset, last_offset)
     columns, joins = rejection_columns(db)
     rows = [dict(r) for r in db.execute(
-        "SELECT e.at,e.account,u.label,e.kind,e.qid,e.detail,e.destination," + columns +
-        " FROM events e JOIN users u ON u.account=e.account" + joins + " WHERE " +
-        where + " AND e.kind!='sent' ORDER BY e.at DESC,e.rowid DESC LIMIT 51 OFFSET ?",
-        args + [filters.event_offset])]
-    return {"events": rows[:50], "events_offset": filters.event_offset, "events_has_more": len(rows) > 50}
+        "SELECT e.at,e.account,u.label,e.kind,e.qid,e.detail,e.destination," + columns + source + joins +
+        " WHERE " + where + " ORDER BY e.at DESC,e.rowid DESC LIMIT ? OFFSET ?", args + [limit, offset])]
+    return {"events": rows, "events_offset": offset, "events_limit": limit, "events_total": total,
+            "events_rejected": rejected, "events_has_more": offset + limit < total}
 
 
 def overview(db, filters):

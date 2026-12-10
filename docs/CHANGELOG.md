@@ -1,5 +1,10 @@
 # Cambios efectuados
 
+## 2.2.5 — 2026-12-10
+
+- El detalle de eventos muestra el total de rechazados, navega a la primera, anterior, siguiente o última página e indica la página actual y el número de páginas. Muestra 25 eventos por defecto y permite elegir 50 o 100.
+- Pulsar una cuenta del resumen filtra solo el detalle. El filtro se aplica con el botón o con Intro, y se elimina con la cruz roja o con Intro si el campo está vacío.
+
 ## 2.2.4 — 2026-12-10
 
 - «Bloqueos y alertas» aparece antes de «Bloqueos, retenciones y rechazos».

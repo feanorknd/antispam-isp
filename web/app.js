@@ -5,7 +5,8 @@ const number = v => new Intl.NumberFormat("es").format(v || 0);
 const date = v => new Date(v * 1000).toLocaleString("es", {dateStyle: "short", timeStyle: "short"});
 const chosen = new Map();
 let overviewAbort, usersAbort, chartEvents, searchTimer, data, offset = 0, userOffset = 0;
-let rejectionsAbort, eventsAbort, overviewParams, rejectionsOffset = 0, eventsOffset = 0, eventsUser = "", eventsHasMore = false;
+let rejectionsAbort, eventsAbort, overviewParams, rejectionsOffset = 0;
+let eventsOffset = 0, eventsLimit = 25, eventsTotal = 0, eventsUser = "", eventsAccount = "";
 const kinds = {blocked: "Bloqueo de cuenta", unblocked: "Desbloqueo", held: "Retención", hold_ended: "Fin de retención", rejected: "Rechazo"};
 const actions = {
   "block-user": ["Bloquear cuenta", "Impide nuevos envíos externos por SMTP autenticado. Para una cuenta local, suspende nuevos envíos por sendmail/postdrop, también los locales."],
@@ -48,9 +49,14 @@ function params() {
   for (const key of ["bucket", "origin", "destination", "ignored"]) p.set(key, $(key).value);
   for (const account of chosen.keys()) p.append("user", account);
   p.set("offset", offset);
-  p.set("event_offset", eventsOffset);
-  if (eventsUser) p.set("event_user", eventsUser);
-  return p;
+  return eventParams(p, eventsOffset);
+}
+function eventParams(query, pageOffset) {
+  query.set("event_offset", pageOffset);
+  query.set("event_limit", eventsLimit);
+  query.set("event_user", eventsUser);
+  query.set("event_account", eventsAccount);
+  return query;
 }
 function error(message) { $("error").textContent = message; $("error").hidden = !message; }
 async function load(reset = false) {
@@ -64,8 +70,7 @@ async function load(reset = false) {
   if (eventsAbort) eventsAbort.abort();
   $("rejections-previous").disabled = true;
   $("rejections-next").disabled = true;
-  $("events-previous").disabled = true;
-  $("events-next").disabled = true;
+  eventNavigation(true);
   const controller = new AbortController();
   overviewAbort = controller;
   $("refresh").disabled = true;
@@ -117,21 +122,18 @@ async function loadEvents(pageOffset) {
   if (eventsAbort) eventsAbort.abort();
   const controller = new AbortController();
   eventsAbort = controller;
-  $("events-previous").disabled = $("events-next").disabled = true;
+  eventNavigation(true);
   const status = $("events-status");
   status.hidden = false;
   status.textContent = "Cargando detalle de eventos…";
-  const query = new URLSearchParams(overviewParams);
-  query.set("event_offset", pageOffset);
-  query.set("event_user", eventsUser);
+  const query = eventParams(new URLSearchParams(overviewParams), pageOffset);
   try {
     const result = await request("events", query, controller.signal);
     if (!controller.signal.aborted) renderEventPage(result);
   } catch (e) {
     if (e.name !== "AbortError" && !controller.signal.aborted) {
       status.textContent = e.message;
-      $("events-previous").disabled = eventsOffset === 0;
-      $("events-next").disabled = !eventsHasMore;
+      eventNavigation();
     }
   }
 }
@@ -183,29 +185,39 @@ function render(result) {
   chart(result);
   table(result.table);
   problemTable(result.problems);
-  if ((overviewParams.get("event_user") || "") === eventsUser && result.events_offset === eventsOffset) renderEventPage(result);
+  if (eventParams(new URLSearchParams(overviewParams), eventsOffset).toString() === overviewParams.toString()) renderEventPage(result);
   else loadEvents(eventsOffset);
   $("previous").disabled = result.offset === 0;
   $("next").disabled = !result.has_more;
 }
 function renderEventPage(result) {
-  if (result.events_offset && !result.events.length) {
-    loadEvents(0);
-    return;
-  }
-  eventsOffset = result.events_offset ?? 0;
-  eventsHasMore = result.events_has_more;
+  eventsOffset = result.events_offset;
+  eventsTotal = result.events_total;
+  const rejected = result.events_rejected;
+  const total = `${number(rejected)} ${rejected === 1 ? "email rechazado" : "emails rechazados"}`;
+  $("events-total").textContent = rejected === eventsTotal ? total : `${total} · ${number(eventsTotal)} eventos en total`;
+  const pages = Math.ceil(eventsTotal / eventsLimit);
+  const page = pages ? Math.floor(eventsOffset / eventsLimit) + 1 : 0;
+  $("events-page").textContent = `Página ${number(page)} de ${number(pages)}`;
   eventTable(result.events);
   $("events-status").hidden = true;
-  $("events-previous").disabled = !eventsOffset;
-  $("events-next").disabled = !eventsHasMore;
+  eventNavigation();
 }
-function filterEvents(value) {
-  eventsUser = value.trim();
-  eventsOffset = 0;
-  eventsHasMore = false;
+function eventNavigation(disabled = false) {
+  $("events-first").disabled = $("events-previous").disabled = disabled || eventsOffset === 0;
+  $("events-last").disabled = $("events-next").disabled = disabled || eventsOffset + eventsLimit >= eventsTotal;
+}
+function resetEventPage() {
+  eventsOffset = eventsTotal = 0;
+  $("events-total").textContent = $("events-page").textContent = "";
   $("events").replaceChildren();
   loadEvents(0);
+}
+function filterEvents(value, account = "") {
+  eventsUser = value.trim();
+  eventsAccount = account;
+  $("events-user").value = eventsUser;
+  resetEventPage();
 }
 function accountFilterButton(row) {
   const button = node("button", row.label);
@@ -276,8 +288,10 @@ function rejectionTable(rows) {
   }
   thead.append(header);
   for (const row of rows) {
-    const tr = node("tr"), account = node("td");
-    account.append(accountFilterButton(row));
+    const tr = node("tr"), account = node("td"), button = node("button", row.label);
+    button.type = "button";
+    button.addEventListener("click", () => filterEvents(row.label, row.account));
+    account.append(button);
     if (row.ignored) account.append(node("span", "ignorada", "badge"));
     tr.append(account);
     for (const key of ["rejected", "subjects", "recipients", "countries", "delivered"]) {
@@ -548,10 +562,13 @@ $("previous").addEventListener("click", () => { offset = Math.max(0, offset - 10
 $("next").addEventListener("click", () => { offset += 100; load(); });
 $("rejections-previous").addEventListener("click", () => loadRejections(Math.max(0, rejectionsOffset - 100)));
 $("rejections-next").addEventListener("click", () => loadRejections(rejectionsOffset + 100));
-$("events-previous").addEventListener("click", () => loadEvents(Math.max(0, eventsOffset - 50)));
-$("events-next").addEventListener("click", () => loadEvents(eventsOffset + 50));
+$("events-first").addEventListener("click", () => loadEvents(0));
+$("events-previous").addEventListener("click", () => loadEvents(Math.max(0, eventsOffset - eventsLimit)));
+$("events-next").addEventListener("click", () => loadEvents(eventsOffset + eventsLimit));
+$("events-last").addEventListener("click", () => loadEvents((Math.ceil(eventsTotal / eventsLimit) - 1) * eventsLimit));
+$("events-limit").addEventListener("change", () => { eventsLimit = Number($("events-limit").value); resetEventPage(); });
 $("events-filter").addEventListener("submit", event => { event.preventDefault(); filterEvents($("events-user").value); });
-$("events-clear").addEventListener("click", () => { $("events-user").value = ""; filterEvents(""); });
+$("events-clear").addEventListener("click", () => filterEvents(""));
 setInterval(() => { if (!document.hidden && $("period").value !== "custom") { load(); if (!$ ("user-search").value) users(); } }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && $("period").value !== "custom") load(); });
 users(); load();
