@@ -35,8 +35,8 @@
       <p class="muted">Pase el cursor para ver las cifras de cada tramo. Arrastre sobre la gráfica para analizar otro periodo.</p>
       <p class="muted">Aceptados: una unidad por destinatario o mensaje, sin sumar reintentos. Los mensajes mixtos aparecen en ambas series. Retenciones y rechazos son eventos, no nuevos envíos. «Entregado» significa aceptado por el siguiente transporte, no recepción final en el buzón remoto.</p>
     </section>
-    <section class="panel"><div class="section-heading"><h2>Actividad por usuario</h2><div><button id="previous" type="button" disabled>Anterior</button><button id="next" type="button" disabled>Siguiente</button></div></div><p class="muted">Hasta 100 filas por página, ordenadas por destinatarios aceptados. «Fallidos» cuenta rebotes o caducidades tras la aceptación; «Rechazados» cuenta los intentos rechazados en el periodo.</p>
-      <p id="activity-key">Estados: <span class="delivery-counts"><span class="sent">Entregados</span> | <span class="deferred">Diferidos</span> | <span class="bounced">Fallidos</span> | <span class="pending">Pendientes</span> | <span class="rejected">Rechazados</span></span></p>
+    <section class="panel"><div class="section-heading"><h2>Actividad por usuario</h2><div><button id="previous" type="button" disabled>Anterior</button><button id="next" type="button" disabled>Siguiente</button></div></div><p class="muted">Hasta 100 filas por página, ordenadas por destinatarios. Los envíos aceptados mantienen su estado de entrega. La columna «Rechazos» cuenta los intentos rechazados en el periodo.</p>
+      <p id="activity-key">Estados: <span class="delivery-counts"><span class="sent">Entregados</span> | <span class="deferred">Diferidos</span> | <span class="bounced">Fallidos</span> | <span class="pending">Pendientes</span></span></p>
       <div id="activity" class="table-scroll"></div>
     </section>
     <section class="panel" aria-labelledby="problems-title">

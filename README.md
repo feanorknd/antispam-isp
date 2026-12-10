@@ -1,8 +1,8 @@
 # Outbound Spam Monitor
 
-Control de abuso saliente **SMTP AUTH y webs PHP/sendmail**, con detección incremental, servicio systemd, informes, Monit y contención por identidad. Versión estable **2.2.6**, rama **`main`**.
+Control de abuso saliente **SMTP AUTH y webs PHP/sendmail**, con detección incremental, servicio systemd, informes, Monit y contención por identidad. Versión estable **2.2.7**, rama **`main`**.
 
-**2.2.6 añade «Rechazados» en rojo a «Actividad por usuario».** El contador incluye las cuentas con rechazos aunque no tengan envíos aceptados en el periodo.
+**2.2.7 muestra «Rechazos» como una sola columna roja al final de «Actividad por usuario».** Los estados de entrega vuelven a ser Entregados, Diferidos, Fallidos y Pendientes.
 
 **2.2.5 añade paginación configurable y un contador al detalle de eventos.** Al elegir una cuenta del resumen de rechazos se filtra solo el detalle.
 
@@ -41,7 +41,7 @@ VERSION                       Versión de la distribución
 
 ## Instalación y actualización
 
-Descargar `outbound-spam-2.2.6.tar.gz` y `SHA256SUMS` del [release 2.2.6](https://github.com/feanorknd/antispam-isp/releases/tag/v2.2.6), comprobar el checksum, extraer y ejecutar:
+Descargar `outbound-spam-2.2.7.tar.gz` y `SHA256SUMS` del [release 2.2.7](https://github.com/feanorknd/antispam-isp/releases/tag/v2.2.7), comprobar el checksum, extraer y ejecutar:
 
 ```bash
 sudo ./install.sh --install-deps

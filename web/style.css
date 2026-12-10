@@ -10,7 +10,7 @@ table th,table td,table td.number{text-align:left}
 .delivery-counts .deferred{color:#ffe66e}
 .delivery-counts .bounced{color:#ff9da8}
 .delivery-counts .pending{color:#ffc18b}
-.delivery-counts .rejected{color:#f00;background:#160000;border-radius:3px;padding:0 3px;font-weight:700}
+.activity-reject-count{color:#f00;background:#160000;border-radius:3px;padding:0 4px;font-weight:700}
 button.account-problem{background:color-mix(in srgb,var(--red) 15%,var(--panel));border-color:color-mix(in srgb,var(--red) 45%,var(--border))}
 .held-count{font-weight:700}
 #activity th[scope="colgroup"]{border-left:1px solid var(--border)}

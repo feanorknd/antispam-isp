@@ -14,6 +14,8 @@ Validación de 2.2.5: `tools/test_analytics.py` verifica los tamaños de página
 
 Validación de 2.2.6: `tools/test_analytics.py` comprueba que la actividad incluya los rechazos por destino y las cuentas con solo rechazos, sin cambiar los totales de aceptados o los estados de entrega, y que respete los filtros.
 
+Validación de 2.2.7: `tools/test_analytics.py` comprueba el total de rechazos por cuenta y los filtros, sin alterar los estados de entrega ni incorporar a la tabla de actividad cuentas con solo rechazos.
+
 Resultados 2.0.0: [TEST_RESULTS_2.0.0.json](TEST_RESULTS_2.0.0.json). Los once escenarios de upgrade por entorno incluyen los cinco releases 1.3.x con servicio activo/parado y la desactivación explícita de estadísticas. Las descargas se sustituyen por los assets del candidato para la matriz aislada; los validadores, configuración y CLI de los paquetes anteriores son reales. Se comprueba además el nuevo demonio y el contenido integrado del dashboard.
 
 Validación local 1.3.4 (2026-11-04): **224 pruebas: 205 correctas y 19 omitidas por requisitos del entorno**, sin fallos. Además, 18 de dominios/PSL, 11 de configuración y 9 HTTP públicas correctas. Incluye presentación de ayuda, salida sin argumentos, color y fallback, separadores de casos prácticos, inspección por nombre/UID y regresiones de distribución/upgrade con comandos simulados. Detalles: [RELEASE_1.3.4.md](RELEASE_1.3.4.md).

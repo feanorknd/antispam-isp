@@ -241,7 +241,7 @@ class AnalyticsTests(unittest.TestCase):
         for row in first["table"] + second["table"]:
             self.assertEqual(set(row["destinations"]), {"remote", "local"})
 
-    def test_activity_includes_rejections_by_destination_without_changing_delivery_states(self):
+    def test_activity_shows_rejection_total_without_changing_rows_or_delivery_states(self):
         account = "user@local.test"
         def rejected(at, recipient, user=account):
             return line(at, "smtpd", "NOQUEUE", f"reject: RCPT from peer[192.0.2.1]: 550 spam; "
@@ -259,20 +259,19 @@ class AnalyticsTests(unittest.TestCase):
         ])
         result = self.overview()
         self.assertEqual(result["totals"]["rejected"], 4)
-        main, reject_only = result["table"]
+        main, = result["table"]
         self.assertEqual(main["account"], account)
+        self.assertEqual(main["rejected"], 3)
         self.assertEqual(main["destinations"], {
-            "remote": {"messages": 1, "recipients": 1, "sent": 1, "deferred": 0, "bounced": 0, "rejected": 1},
-            "local": {"messages": 1, "recipients": 1, "sent": 0, "deferred": 0, "bounced": 1, "rejected": 1},
-            "unknown": {"messages": 0, "recipients": 0, "sent": 0, "deferred": 0, "bounced": 0, "rejected": 1},
+            "remote": {"messages": 1, "recipients": 1, "sent": 1, "deferred": 0, "bounced": 0},
+            "local": {"messages": 1, "recipients": 1, "sent": 0, "deferred": 0, "bounced": 1},
         })
-        self.assertEqual(reject_only["account"], "ignored@local.test")
-        self.assertEqual(reject_only["destinations"]["remote"]["recipients"], 0)
-        self.assertEqual(reject_only["destinations"]["remote"]["rejected"], 1)
-        unknown = self.overview(destination="unknown")
-        self.assertEqual([row["account"] for row in unknown["table"]], [account])
-        self.assertEqual(unknown["table"][0]["destinations"], {"unknown": main["destinations"]["unknown"]})
-        self.assertEqual(self.overview(ignored="only")["table"], [reject_only])
+        self.assertEqual(self.overview(destination="remote")["table"][0]["rejected"], 1)
+        self.assertEqual(self.overview(destination="local")["table"][0]["rejected"], 1)
+        self.assertEqual(self.overview(destination="unknown")["table"], [])
+        self.assertEqual(self.overview(ignored="only")["table"], [])
+        summary = dashboard.query(self.root, "rejection-summary", {"ignored": ["only"]})
+        self.assertEqual([(row["account"], row["rejected"]) for row in summary["rows"]], [("ignored@local.test", 1)])
 
     def test_rejection_enrichment_uses_original_queue_generation(self):
         account = "user@local.test"

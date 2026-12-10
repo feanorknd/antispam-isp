@@ -1,5 +1,9 @@
 # Cambios efectuados
 
+## 2.2.7 — 2026-12-10
+
+- «Actividad por usuario» recupera los cuatro estados de entrega y muestra el total de «Rechazos» en una única columna roja al extremo derecho, sin un grupo de destinos «Sin clasificar». Las cuentas con solo rechazos siguen en el resumen de rechazos.
+
 ## 2.2.6 — 2026-12-10
 
 - «Actividad por usuario» muestra «Rechazados» en rojo al final de los estados, separado de los fallos tras la aceptación. También incluye las cuentas con rechazos y sin destinatarios aceptados.

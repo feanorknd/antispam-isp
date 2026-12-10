@@ -179,21 +179,13 @@ def overview(db, filters):
 def activity(db, f, where, args):
     user_where, user_args = f.users()
     event_where, event_args = f.where("e", "at")
-    # Los rechazos se cuentan en la fecha del intento, sin sumarlos a los aceptados.
+    # La página se determina por actividad aceptada y HOLD. Los rechazos solo anotan esas cuentas.
     sql = """
-        WITH activity_counts AS (
+        WITH destinations AS (
             SELECT b.account,b.destination,SUM(b.messages) messages,SUM(b.recipients) recipients,
-                   SUM(b.sent) sent,SUM(b.deferred) deferred,SUM(b.bounced) bounced,0 rejected
+                   SUM(b.sent) sent,SUM(b.deferred) deferred,SUM(b.bounced) bounced
             FROM buckets b JOIN users u ON u.account=b.account WHERE """ + where + """
             GROUP BY b.account,b.destination HAVING SUM(b.messages)>0
-            UNION ALL
-            SELECT e.account,e.destination,0,0,0,0,0,COUNT(*)
-            FROM events e JOIN users u ON u.account=e.account WHERE e.kind='rejected' AND """ + event_where + """
-            GROUP BY e.account,e.destination
-        ), destinations AS (
-            SELECT account,destination,SUM(messages) messages,SUM(recipients) recipients,
-                   SUM(sent) sent,SUM(deferred) deferred,SUM(bounced) bounced,SUM(rejected) rejected
-            FROM activity_counts GROUP BY account,destination
         ), holds AS (
             SELECT a.account,COUNT(*) n FROM active a JOIN users u ON u.account=a.account
             WHERE a.kind='held' AND """ + user_where + """ AND ? IN ('all','remote') GROUP BY a.account
@@ -201,19 +193,25 @@ def activity(db, f, where, args):
             SELECT account,SUM(recipients) recipients FROM (
                 SELECT account,recipients FROM destinations UNION ALL SELECT account,0 FROM holds
             ) GROUP BY account ORDER BY recipients DESC,account LIMIT 101 OFFSET ?
+        ), rejections AS (
+            SELECT e.account,COUNT(*) n FROM page p JOIN events e ON e.account=p.account
+            JOIN users u ON u.account=e.account WHERE e.kind='rejected' AND """ + event_where + """
+            GROUP BY e.account
         )
-        SELECT u.account,u.label,u.origin,u.ignored,d.destination,d.messages,d.recipients,d.sent,d.deferred,d.bounced,d.rejected,
-               COALESCE(h.n,0) held,EXISTS(SELECT 1 FROM active a WHERE a.kind='blocked' AND a.identity=u.account) blocked
+        SELECT u.account,u.label,u.origin,u.ignored,d.destination,d.messages,d.recipients,d.sent,d.deferred,d.bounced,
+               COALESCE(h.n,0) held,COALESCE(r.n,0) rejected,
+               EXISTS(SELECT 1 FROM active a WHERE a.kind='blocked' AND a.identity=u.account) blocked
         FROM page p JOIN users u ON u.account=p.account LEFT JOIN destinations d ON d.account=p.account
-        LEFT JOIN holds h ON h.account=p.account ORDER BY p.recipients DESC,p.account,d.destination
+        LEFT JOIN holds h ON h.account=p.account LEFT JOIN rejections r ON r.account=p.account
+        ORDER BY p.recipients DESC,p.account,d.destination
     """
     grouped = {}
-    for row in db.execute(sql, args + event_args + user_args + [f.destination, f.offset]):
+    for row in db.execute(sql, args + user_args + [f.destination, f.offset] + event_args):
         entry = grouped.setdefault(row["account"], {k: row[k] for k in (
-            "account", "label", "origin", "ignored", "held", "blocked")})
+            "account", "label", "origin", "ignored", "held", "blocked", "rejected")})
         if row["destination"]:
             entry.setdefault("destinations", {})[row["destination"]] = {
-                k: row[k] for k in ("messages", "recipients", "sent", "deferred", "bounced", "rejected")}
+                k: row[k] for k in ("messages", "recipients", "sent", "deferred", "bounced")}
     return list(grouped.values())
 
 

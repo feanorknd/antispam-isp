@@ -229,24 +229,29 @@ function table(rows) {
   const container = $("activity");
   container.replaceChildren();
   if (!rows.length) { container.append(node("p", "Sin actividad en esta página para los filtros seleccionados.", "empty")); return; }
-  const groups = [["remote", "Destinos remotos"], ["local", "Destinos locales"]];
-  if ($("destination").value === "unknown" || rows.some(row => row.destinations?.unknown)) groups.push(["unknown", "Sin clasificar"]);
+  const groupedDestinations = $("destination").value !== "unknown";
+  const groups = groupedDestinations ? [["remote", "Destinos remotos"], ["local", "Destinos locales"]] : [["unknown", null]];
+  const headerRows = groupedDestinations ? 2 : 1;
   const table = node("table"), header = node("tr"), subhead = node("tr");
   function heading(text, scope, rows, columns) {
     const th = node("th", text); th.scope = scope; th.rowSpan = rows; th.colSpan = columns;
     return th;
   }
-  for (const label of ["Usuario", "Origen"]) header.append(heading(label, "col", 2, 1));
+  for (const label of ["Usuario", "Origen"]) header.append(heading(label, "col", headerRows, 1));
   const identityColumns = node("colgroup"); identityColumns.span = 2;
   table.append(identityColumns, ...groups.map(() => {
     const group = node("colgroup"); group.span = 3; return group;
-  }), node("colgroup"));
+  }), node("colgroup"), node("colgroup"));
   for (const [, title] of groups) {
-    header.append(heading(title, "colgroup", 1, 3));
-    for (const label of ["Mensajes", "Destinatarios", "Estados"]) subhead.append(heading(label, "col", 1, 1));
+    if (title) header.append(heading(title, "colgroup", 1, 3));
+    for (const label of ["Mensajes", "Destinatarios", "Estados"]) {
+      (title ? subhead : header).append(heading(label, "col", 1, 1));
+    }
   }
-  header.append(heading("Retenidos ahora", "col", 2, 1));
-  const thead = node("thead"); thead.append(header, subhead); table.append(thead);
+  for (const label of ["Retenidos ahora", "Rechazos"]) header.append(heading(label, "col", headerRows, 1));
+  const thead = node("thead"); thead.append(header);
+  if (groupedDestinations) thead.append(subhead);
+  table.append(thead);
   const body = node("tbody");
   for (const row of rows) {
     const tr = node("tr"), cell = node("td"), button = accountFilterButton(row);
@@ -258,17 +263,19 @@ function table(rows) {
     }
     tr.append(cell, node("td", row.origin === "smtp" ? "SMTP" : "sendmail"));
     for (const [key] of groups) {
-      const {messages = 0, recipients = 0, sent = 0, deferred = 0, bounced = 0, rejected = 0} = row.destinations?.[key] || {};
+      const {messages = 0, recipients = 0, sent = 0, deferred = 0, bounced = 0} = row.destinations?.[key] || {};
       const pending = Math.max(0, recipients - sent - deferred - bounced);
       const values = node("span", undefined, "delivery-counts");
-      for (const [i, [name, value]] of Object.entries({sent, deferred, bounced, pending, rejected}).entries()) {
+      for (const [i, [name, value]] of Object.entries({sent, deferred, bounced, pending}).entries()) {
         if (i) values.append(" | ");
         values.append(node("span", number(value), name));
       }
       const states = node("td", undefined, "number"); states.append(values);
       tr.append(node("td", number(messages), "number"), node("td", number(recipients), "number"), states);
     }
-    tr.append(node("td", number(row.held), row.held ? "number rejected held-count" : "number"));
+    const rejects = node("td", undefined, "number");
+    rejects.append(node("span", number(row.rejected), "activity-reject-count"));
+    tr.append(node("td", number(row.held), row.held ? "number rejected held-count" : "number"), rejects);
     body.append(tr);
   }
   table.append(body); container.append(table);
